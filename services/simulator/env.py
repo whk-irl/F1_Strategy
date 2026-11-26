@@ -274,6 +274,7 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         pit_loss_s: float = PIT_LOSS_S,
         noise_std: float = 0.2,
         replay_mode: bool = False,
+        use_measured_pit_model: bool = True,
     ) -> None:
         super().__init__()
 
@@ -290,6 +291,7 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         # When True, step() uses actual recorded lap times instead of simulating,
         # keeping cumulative race times aligned with the real race data.
         self._replay_mode = replay_mode
+        self._use_measured_pit_model = use_measured_pit_model
 
         self._init_race(race_df, driver_number)
 
@@ -321,7 +323,7 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         self._total_laps: int = int(race_df["lap_number"].max())
         self._n_drivers: int = int(race_df["driver_number"].nunique())
         self._field_medians: pd.Series = field_median_by_lap(race_df)
-        self._baseline_delta: float = driver_baseline_delta(self._agent_df)
+        self._baseline_delta: float = self._driver_baseline(self._agent_df)
 
         round_num = int(race_df["round_number"].iloc[0]) if "round_number" in race_df.columns else 0
         if "circuit_reference_round" in race_df:
@@ -330,7 +332,7 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
             round_num = legacy_reference(int(race_df["year"].iloc[0]), round_num)
         self._pit_loss_s = _PIT_LOSS_BY_ROUND.get(round_num, self._default_pit_loss_s)
         self._pit_loss_source = "legacy circuit assumption"
-        if DEFAULT_MODEL.exists():
+        if self._use_measured_pit_model and DEFAULT_MODEL.exists():
             estimate = predict_pit_time(load_pit_time_model(), round_num)
             self._pit_loss_s = estimate["net_loss_s"]
             self._pit_loss_source = "measured pit-time model"
@@ -357,6 +359,11 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
 
         field_df = race_df[~agent_mask]
         self._build_arrays(field_df, race_df)
+
+    @staticmethod
+    def _driver_baseline(driver_df: pd.DataFrame) -> float:
+        """Estimate a driver offset for the historical replay simulator."""
+        return driver_baseline_delta(driver_df)
 
     @staticmethod
     def _estimate_track_temp(race_df: pd.DataFrame) -> float | None:
@@ -444,7 +451,10 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         self._field_pitted_arr = np.zeros((n_field, total + 1), dtype=bool)
 
         median_fallback = np.array(
-            [float(self._field_medians.get(lap) or 90.0) for lap in range(total + 1)]
+            [
+                float(value) if value is not None and np.isfinite(value) else 90.0
+                for value in (self._field_medians.get(lap) for lap in range(total + 1))
+            ]
         )
 
         for drv, grp in field_df.groupby("driver_number"):
@@ -452,10 +462,13 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
             grp = grp.sort_values("lap_number")
             laps = np.asarray(grp["lap_number"].values, dtype=int)
             lap_times = np.asarray(grp["lap_time_s"].values, dtype=float)
-
-            nan_mask = np.isnan(lap_times)
-            lap_times[nan_mask] = median_fallback[laps[nan_mask]]
-            self._field_cum_arr[idx, laps] = np.cumsum(lap_times)
+            # Preserve elapsed time across absent lap records without inventing a
+            # position for the missing lap or for laps after retirement.
+            elapsed_laps = median_fallback[: int(laps.max()) + 1].copy()
+            elapsed_laps[0] = 0.0
+            finite = np.isfinite(lap_times)
+            elapsed_laps[laps[finite]] = lap_times[finite]
+            self._field_cum_arr[idx, laps] = np.cumsum(elapsed_laps)[laps]
 
             if "tyre_life_laps" in grp.columns:
                 tl = pd.to_numeric(grp["tyre_life_laps"], errors="coerce").fillna(15)
@@ -620,6 +633,8 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
             # The recorded in-lap already contains pit entry loss in replay mode.
             sim_lap += self._pit_loss_s * (0.6 if track_status in (2, 3) else 1.0)
 
+        sim_lap = self._adjust_simulated_lap(sim_lap)
+
         self._cumulative_time_s += sim_lap
         self._tyre_life += 1
         self._is_fresh = False
@@ -705,6 +720,10 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
             "is_wet": self._wet_fraction_now > 0.3,
         }
         return obs, reward, terminated, False, info
+
+    def _adjust_simulated_lap(self, sim_lap: float) -> float:
+        """Allow research environments to alter simulated time before position updates."""
+        return sim_lap
 
     # ------------------------------------------------------------------
     # Internal helpers

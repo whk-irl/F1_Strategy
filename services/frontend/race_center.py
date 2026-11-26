@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,42 @@ def _telemetry(key: int, driver: int, origin: str, duration: float) -> list[list
     return load_telemetry(_feed(), key, driver, origin, duration)
 
 
+def _battery_scenario(values: Any) -> dict[str, Any]:
+    """Run an isolated battery example, independent of the selected car and race."""
+    if not isinstance(values, dict):
+        raise ValueError("Invalid battery assumptions")
+    limits = {"recovery": 5.0, "pace": 0.8, "tyre": 0.08, "charge": 4.0}
+    inputs = {name: float(values[name]) for name in limits}
+    if any(
+        not math.isfinite(value) or value < 0 or value > limits[name]
+        for name, value in inputs.items()
+    ):
+        raise ValueError("Battery assumptions are outside the allowed range")
+    # Keep model imports out of Race Center until the user asks for a simulation.
+    from services.frontend.battery_lab import DEFAULT_RUN, load_policy, simulate
+    from services.simulator.energy_profile_env import EnergyProfile
+
+    model, options = load_policy(Path(os.environ.get("PITWALL_BATTERY_RUN", str(DEFAULT_RUN))))
+    profile = EnergyProfile(
+        initial_mj=inputs["charge"],
+        recovery_mj=inputs["recovery"],
+        pace_s_per_mj=inputs["pace"],
+        excess_tyre_s_per_mj=inputs["tyre"],
+    )
+    candidate = simulate(profile, 20, 0, 0, model, options)
+    balanced = simulate(profile, 20, 0, 0, None)
+    return {
+        "settings": inputs,
+        "start_mode": str(candidate.Mode.iloc[0]),
+        "final_charge_mj": float(candidate["Charge (MJ)"].iloc[-1]),
+        "conserve_laps": int(candidate.Mode.eq("Conserve").sum()),
+        "push_laps": int(candidate.Mode.eq("Push").sum()),
+        "delta_s": float(
+            candidate["Battery effect (s)"].sum() - balanced["Battery effect (s)"].sum()
+        ),
+    }
+
+
 def _handle(event: Any) -> None:
     if not isinstance(event, dict) or st.session_state.get("rc_event") == event.get("nonce"):
         return
@@ -57,6 +95,15 @@ def _handle(event: Any) -> None:
         st.session_state.rc_mode = value
     elif action == "lab":
         st.session_state.workspace = "lab"
+    elif action == "battery-simulate":
+        try:
+            st.session_state.rc_battery_result = _battery_scenario(value)
+        except (ImportError, OSError, ValueError, KeyError, RuntimeError, TypeError):
+            st.session_state.rc_battery_result = {
+                "error": (
+                    "Battery simulation unavailable. Check the assumptions and trained checkpoint."
+                )
+            }
     else:
         return
     st.rerun()
@@ -97,6 +144,7 @@ def render_race_center() -> None:
         "catalog": catalog,
         "mode": mode,
         "driver": driver,
+        "battery_result": st.session_state.get("rc_battery_result"),
     }
 
     def pit_estimate(race_meta: dict[str, Any]) -> dict[str, Any] | None:

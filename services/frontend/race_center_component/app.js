@@ -17,8 +17,19 @@ function latest(rows,t,column=0){let lo=0,hi=(rows||[]).length;while(lo<hi){cons
 function latestEvent(rows,t){let lo=0,hi=(rows||[]).length;while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].t<=t)lo=mid+1;else hi=mid;}return lo?rows[lo-1]:null;}
 function save(){if(!state.race)return;try{sessionStorage.setItem('pitwall-playback',JSON.stringify({id:state.race.id,t:state.t,playing:state.playing,speed:state.speed,labels:state.labels,follow:state.follow}));}catch(_){}}
 function setOptions(id,values,selected){const el=$(id);el.replaceChildren(...values.map(([v,label])=>{const op=document.createElement('option');op.value=v;op.textContent=label;return op;}));el.value=selected;}
+const batteryKeys=['recovery','pace','tyre','charge'];
+let batteryInitialized=false;
+function renderBattery(result){
+  if(!batteryInitialized){if(result?.settings)for(const key of batteryKeys)$(`battery-${key}`).value=result.settings[key];batteryInitialized=true;}
+  if(!result){txt('battery-result','');return;}
+  if(result.error){txt('battery-result',result.error);return;}
+  if(batteryKeys.some(key=>Number($(`battery-${key}`).value)!==result.settings[key])){txt('battery-result','Assumptions changed. Run the simulation again.');return;}
+  const delta=Number(result.delta_s),sign=delta>0?'+':'';
+  txt('battery-result',`Start: ${result.start_mode} · final charge: ${fixed(result.final_charge_mj,2)} MJ\nConserve: ${result.conserve_laps} laps · push: ${result.push_laps} laps\nTime vs balanced: ${sign}${fixed(delta,2)} s (negative is faster)`);
+}
 function render(payload){
   state.payload=payload;
+  renderBattery(payload.battery_result);
   setOptions('season',payload.years.map(y=>[y,y]),payload.year);
   setOptions('session',payload.catalog.map(s=>[s.session_key,`${s.circuit_short_name} · ${s.country_name}`]),payload.race?.id||payload.catalog.at(-1)?.session_key);
   $('replay-mode').classList.toggle('active',payload.mode==='replay');$('live-mode').classList.toggle('active',payload.mode==='live');
@@ -249,6 +260,8 @@ $('focus').onclick=()=>{state.follow=!state.follow;$('focus').classList.toggle('
 $('reset-map').onclick=()=>{state.follow=false;$('focus').classList.remove('active');$('focus').setAttribute('aria-pressed','false');drawTrack();save();};
 $('session').onchange=e=>send('session',Number(e.target.value));$('season').onchange=e=>send('year',Number(e.target.value));
 $('live-mode').onclick=()=>send('mode','live');$('replay-mode').onclick=()=>send('mode','replay');$('return-replay').onclick=()=>send('mode','replay');$('retry').onclick=()=>send('mode',state.payload.mode);$('lab').onclick=()=>send('lab',true);
+$('battery-run').onclick=()=>{const values={};for(const key of batteryKeys){const input=$(`battery-${key}`);if(!input.reportValidity())return;values[key]=input.valueAsNumber;}txt('battery-result','Running simulated strategy…');send('battery-simulate',values);};
+for(const key of batteryKeys)$(`battery-${key}`).oninput=()=>renderBattery(state.payload?.battery_result);
 $('data-note').onclick=()=>$('about-dialog').showModal();$('close-dialog').onclick=()=>$('about-dialog').close();
 window.addEventListener('message',e=>{if(e.source===parent&&e.data.type==='streamlit:render')render(e.data.args.payload);});
 new ResizeObserver(()=>{height();drawTrack();}).observe(document.body);

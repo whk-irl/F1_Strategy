@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 load_dotenv()
 
-_RELEASE = "2026-10-16-measured-pit-time"
+_RELEASE = "2026-11-25-inline-battery"
 
 
 def _refresh_release_modules() -> None:
@@ -25,6 +25,7 @@ def _refresh_release_modules() -> None:
         "services.simulator.pit_time",
         "services.frontend.race_center",
         "services.frontend.strategy_lab",
+        "services.frontend.battery_lab",
     ):
         if name in sys.modules:
             reload(sys.modules[name])

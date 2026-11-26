@@ -43,7 +43,12 @@ LOGGER = logging.getLogger(__name__)
 
 
 def validate_policy_simulator(
-    df: pd.DataFrame, tire: Any, sc: Any, threshold: float
+    df: pd.DataFrame,
+    tire: Any,
+    sc: Any,
+    threshold: float,
+    *,
+    use_measured_pit_model: bool = True,
 ) -> dict[str, Any]:
     """Gate the actual RL environment using historical actions, without recorded-time replay."""
     scores = []
@@ -54,7 +59,15 @@ def validate_policy_simulator(
             rows = rows.sort_values("lap_number")
             if rows["lap_number"].max() < total or pd.isna(rows.iloc[-1]["position"]):
                 continue
-            inner = F1RaceEnv(race, str(driver), tire, sc, noise_std=0.0, replay_mode=False)
+            inner = F1RaceEnv(
+                race,
+                str(driver),
+                tire,
+                sc,
+                noise_std=0.0,
+                replay_mode=False,
+                use_measured_pit_model=use_measured_pit_model,
+            )
             inner.reset(seed=42)
             actions = historical_actions(rows)
             for lap in range(1, total + 1):

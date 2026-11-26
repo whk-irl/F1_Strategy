@@ -38,6 +38,9 @@ samples around a recorded circuit trace, with smooth interpolation between sampl
 - **Playback:** pause, seek, restart, and replay at 1×–60×. Timing follows the replay cursor.
 - **Strategy Lab:** compare the baked model experiments and read the latest published
   pretraining and fine-tuning results.
+- **Battery strategy:** run a hypothetical battery-policy comparison inside Driver
+  Focus, with adjustable recovery, starting charge, pace and tyre assumptions. These
+  values are simulated; the race feed does not provide measured battery energy.
 
 Historical replay is free, with OpenF1 coverage from 2023 onwards. The first load of
 a race downloads and caches its GPS and telemetry, which can take a minute or more.
@@ -89,6 +92,15 @@ Strategy Lab includes baked models and 2022–2025 lap data, so training is opti
 for exploring those experiments. The published model card and chart also ship with
 the app; full checkpoints and MLflow runs remain local generated artifacts.
 
+The battery simulation looks for the research checkpoint and its training summary under
+`runs/energy-2023-monitor006-seed-42`. Set `PITWALL_BATTERY_RUN` to another
+compatible run directory if needed. The checkpoint and summary must stay together;
+the app verifies their checksum and uses the summary's battery-gate settings. Generated
+model artifacts are not included in the repository, so the panel shows an unavailable
+message until they are supplied. The battery policy is experimental and not promoted.
+See the [battery experiment](docs/experiments/2026-11-25-monitor-2023-sprints.md)
+for its validation and limitations.
+
 For live access, set `OPENF1_TOKEN` on the server, or `OPENF1_USERNAME` and
 `OPENF1_PASSWORD` for automatic token renewal. `.env.example` lists optional settings.
 Keep credentials in environment variables or the hosting provider's secret store.
@@ -119,6 +131,21 @@ flowchart LR
 Acquisition is resumable and records source checksums. Features are rebuilt causally;
 event splits are chronological, with validation for checkpoint selection and separate
 final test events. Policy learning starts only after both simulator gates pass.
+
+For recent battery-energy research, see the [energy data and policy plan](docs/decisions/0007-battery-energy-research.md).
+Public OpenF1 car data does not provide battery charge or deployment. The optional
+measured-energy join preserves missing values and does not fabricate these fields;
+an experimental simulator supports assumed battery decisions, but deployed
+policies do not yet model them.
+The [battery-policy refinement experiment](docs/experiments/2026-11-24-energy-refinement.md)
+compares a learned energy controller with the balanced-energy baseline across
+three training seeds; its simulated gains rely on unvalidated energy assumptions.
+To add the 2026 Las Vegas race, acquire 2026 round 21 with the command below (the
+regular `--years 2026` acquisition also includes it):
+
+```bash
+uv run python -m services.ingestion.acquire --years 2026 --rounds 21 --provider openf1
+```
 
 The local profile budgets 200,000 PPO source steps and 100,000 fine-tuning steps.
 It writes checkpoints, normalization statistics, split membership, metrics and

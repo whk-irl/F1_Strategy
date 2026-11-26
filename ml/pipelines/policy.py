@@ -60,11 +60,12 @@ def historical_actions(driver: pd.DataFrame) -> dict[int, int]:
 class HistoryEnv(gym.Wrapper[np.ndarray, int, np.ndarray, int]):
     """Stack lap histories plus observable compound-use flags, zeroing on reset."""
 
-    def __init__(self, env: F1RaceEnv, frames: int) -> None:
+    def __init__(self, env: F1RaceEnv, frames: int, *, require_two_compounds: bool = True) -> None:
         super().__init__(env)
         self.simulator = env
         self.frames = frames
-        self.width = 24
+        self.require_two_compounds = require_two_compounds
+        self.width = int(env.observation_space.shape[0]) + 3
         self.observation_space = spaces.Box(
             -np.inf, np.inf, shape=(self.width * frames,), dtype=np.float32
         )
@@ -87,7 +88,9 @@ class HistoryEnv(gym.Wrapper[np.ndarray, int, np.ndarray, int]):
     def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         """Advance the simulator and expose a dry-compound compliance signal."""
         obs, reward, terminated, truncated, info = self.env.step(action)
-        legal = len(self.simulator._used_compounds & {0, 1, 2}) >= 2
+        legal = (
+            not self.require_two_compounds or len(self.simulator._used_compounds & {0, 1, 2}) >= 2
+        )
         reward = float(reward)
         if terminated and not legal:
             reward -= 50.0
@@ -244,14 +247,15 @@ def make_env(df: pd.DataFrame, tire: Any, sc: Any, config: TrainingConfig) -> Du
 class DynamicProgramming:
     """Deterministic minimum-time baseline with two-compound state and no future flags."""
 
-    def __init__(self, env: F1RaceEnv) -> None:
+    def __init__(self, env: F1RaceEnv, *, require_two_compounds: bool = True) -> None:
         self.env = env
+        self.require_two_compounds = require_two_compounds
 
     @cache  # noqa: B019 -- explicitly cleared after each evaluation episode
     def value(self, remaining: int, age: int, compound: int, mask: int) -> tuple[float, int]:
         """Compute nominal remaining degradation plus end-of-lap pit costs."""
         if remaining == 0:
-            return (0.0 if mask.bit_count() >= 2 else 1e6), 0
+            return (0.0 if not self.require_two_compounds or mask.bit_count() >= 2 else 1e6), 0
         running = _synthetic_deg(compound, age, self.env._degrade_rate, self.env._cliff_lap)
         future, _ = self.value(remaining - 1, age + 1, compound, mask)
         best = (running + future, 0)
