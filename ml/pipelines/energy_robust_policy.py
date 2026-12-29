@@ -31,9 +31,9 @@ from ml.models.strategy_policy.adaptive_battery import (
 from ml.models.strategy_policy.energy_planner import energy_features
 from ml.models.strategy_policy.robust_battery import (
     PriorEnergyObservation,
-    expected_action_values,
     fit_status_transitions,
     robust_features,
+    robust_mode_targets,
     status_index,
 )
 from ml.pipelines.config import TrainingConfig
@@ -84,8 +84,30 @@ def examples(
     profile: EnergyProfile,
     pit_model: dict[str, Any],
     transitions: np.ndarray,
+    *,
+    gate_release_mj: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, dict[str, Any]]:
-    """Generate regret-sensitive teacher examples from non-sprint GP schedules."""
+    """Generate regret-sensitive teacher examples from non-sprint GP schedules.
+
+    Args:
+        training: Training laps with pre-event pace attached.
+        tire: Tyre-degradation predictor of the gated world.
+        sc: Safety-car predictor of the gated world.
+        rates: Tyre trend per compound, in seconds per lap.
+        profile: Calibrated energy profile.
+        pit_model: Training-only pit-time model.
+        transitions: Flag transitions fitted on the training rounds.
+        gate_release_mj: Store level from which the deployment gate pushes on the
+            final lap. When given, the teacher plans only that push and labels only
+            what a network can act on behind the gate. None plans every mode freely.
+
+    Returns:
+        Features, per-mode targets and a description of the teacher. An infinite
+        target marks a mode that is never labelled.
+
+    Raises:
+        ValueError: If no schedule yields an example.
+    """
     races: dict[tuple[int, int], tuple[pd.DataFrame, Any]] = {}
     for race, driver in eligible_pool(training):
         races.setdefault((int(race.year.iloc[0]), int(race.round_number.iloc[0])), (race, driver))
@@ -111,23 +133,14 @@ def examples(
         for recovery in recoveries:
             base = replace(profile, recovery_mj=recovery)
             possibilities = previous_observations(base)
-            costs = np.stack(
-                [
-                    expected_action_values(
-                        schedule,
-                        replace(
-                            base,
-                            excess_tyre_s_per_mj=profile.excess_tyre_s_per_mj * wear_factor,
-                            pace_s_per_mj=profile.pace_s_per_mj * pace_factor,
-                        ),
-                        transitions,
-                    )
-                    for wear_factor in wear_factors
-                    for pace_factor in pace_factors
-                ]
+            robust = robust_mode_targets(
+                schedule,
+                base,
+                transitions,
+                wear_factors=wear_factors,
+                pace_factors=pace_factors,
+                gate_release_mj=gate_release_mj,
             )
-            regrets = costs - costs.min(axis=-1, keepdims=True)
-            robust = regrets.mean(axis=0) + 0.25 * regrets.max(axis=0)
             for lap in range(len(schedule)):
                 for flag_index, flag in enumerate(statuses):
                     for charge in range(0, round(profile.capacity_mj * 10) + 1, 2):
@@ -155,6 +168,8 @@ def examples(
             "recovery_mj": recoveries,
             "tyre_factors": wear_factors,
             "pace_factors": pace_factors,
+            "teacher": "unrestricted" if gate_release_mj is None else "gate-aware",
+            "gate_release_mj": gate_release_mj,
         },
     )
 

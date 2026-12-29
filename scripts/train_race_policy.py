@@ -71,6 +71,12 @@ def main() -> None:
     parser.add_argument("--pace-threshold", type=float, default=0.30)
     parser.add_argument("--risk-budget", type=float, default=0.60)
     parser.add_argument("--monitor-threshold", type=float, default=0.05)
+    parser.add_argument(
+        "--teacher",
+        choices=("unrestricted", "gate-aware"),
+        default="unrestricted",
+        help="gate-aware plans only the pushes the race gate grants (ADR 0013)",
+    )
     parser.add_argument("--validation-only", action="store_true")
     args = parser.parse_args()
     if args.probe_window < 4 or not 0.0 <= args.pace_threshold <= 2.0 or args.risk_budget < 0:
@@ -130,7 +136,26 @@ def main() -> None:
     tire = BoosterPredictor(lgb.Booster(model_file=str(args.world / "tire/finetune/model.txt")))
     sc = BoosterPredictor(lgb.Booster(model_file=str(args.world / "sc/finetune/model.txt")))
     pit_model = json.loads((args.world / "pit_model.json").read_text())
-    inputs, costs, metadata = examples(training, tire, sc, rates, profile, pit_model, transitions)
+    gate_options = {
+        "max_stint_laps_to_probe": args.probe_window,
+        "required_pace_gain_s": args.pace_threshold,
+        "tyre_risk_budget_s": args.risk_budget,
+        "monitor_min_gain_s": args.monitor_threshold,
+        "max_extra_deployment_mj": profile.requests_mj[2] - profile.requests_mj[1],
+    }
+    inputs, costs, metadata = examples(
+        training,
+        tire,
+        sc,
+        rates,
+        profile,
+        pit_model,
+        transitions,
+        # The gate releases the store on the final lap from this charge.
+        gate_release_mj=(
+            gate_options["max_extra_deployment_mj"] if args.teacher == "gate-aware" else None
+        ),
+    )
     LOGGER.info("Generated %d synthetic examples from %s", len(inputs), metadata)
     loader = DataLoader(
         TensorDataset(inputs, costs),
@@ -139,13 +164,6 @@ def main() -> None:
         generator=torch.Generator().manual_seed(args.seed),
     )
     model = RobustEnergyController()
-    gate_options = {
-        "max_stint_laps_to_probe": args.probe_window,
-        "required_pace_gain_s": args.pace_threshold,
-        "tyre_risk_budget_s": args.risk_budget,
-        "monitor_min_gain_s": args.monitor_threshold,
-        "max_extra_deployment_mj": profile.requests_mj[2] - profile.requests_mj[1],
-    }
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
     validation_profiles = {
         "nominal": profile,

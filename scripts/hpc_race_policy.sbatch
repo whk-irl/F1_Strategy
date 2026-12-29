@@ -16,4 +16,5 @@ export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DISABLE_PANDERA_IMPORT_WARNI
   --output "${ENERGY_OUTPUT:?Set new output}" --seed "${ENERGY_SEED:-42}" \
   --epochs "${ENERGY_EPOCHS:-10}" --probe-window "${ENERGY_PROBE_WINDOW:-12}" \
   --pace-threshold "${ENERGY_PACE_THRESHOLD:-0.30}" --risk-budget "${ENERGY_RISK_BUDGET:-0.60}" \
-  --monitor-threshold "${ENERGY_MONITOR_THRESHOLD:-0.05}" ${ENERGY_VALIDATION_ONLY:-}
+  --monitor-threshold "${ENERGY_MONITOR_THRESHOLD:-0.05}" \
+  --teacher "${ENERGY_TEACHER:-unrestricted}" ${ENERGY_VALIDATION_ONLY:-}
