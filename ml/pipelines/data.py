@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,28 @@ from services.simulator.circuits import legacy_reference
 
 from ml.pipelines.config import TrainingConfig
 
+# The legacy gold table predates lap timestamps and weather; silver requires the columns.
+_LEGACY_ABSENT_COLUMNS: Final = ("lap_end_time_s", "track_temp_c", "air_temp_c", "rainfall")
+
+
+def rebuild_legacy_session(session_laps: pd.DataFrame) -> pd.DataFrame:
+    """Recompute the gold features of one session of the legacy gold table.
+
+    The table was written by an earlier feature version, so its derived columns are not
+    trusted. They are rebuilt from the silver columns the table retains.
+
+    Args:
+        session_laps: Legacy gold laps of one session.
+
+    Returns:
+        Gold laps of that session under the current feature version.
+    """
+    laps = session_laps.copy()
+    for column in _LEGACY_ABSENT_COLUMNS:
+        laps[column] = np.nan
+    silver = SilverLapSchema.validate(laps[list(SilverLapSchema.to_schema().columns)])
+    return silver_to_gold(silver, int(laps["lap_number"].max()))
+
 
 def load_dataset(config: TrainingConfig) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Rebuild legacy gold causally, then replace whole sessions with fresh partitions."""
@@ -22,12 +44,8 @@ def load_dataset(config: TrainingConfig) -> tuple[pd.DataFrame, dict[str, Any]]:
     provenance: dict[str, Any] = {"feature_version": FEATURE_VERSION, "sources": []}
     if config.gold_path.exists():
         legacy = pd.read_parquet(config.gold_path)
-        for _, race in legacy.groupby(["year", "round_number", "session"]):
-            race = race.copy()
-            for col in ("lap_end_time_s", "track_temp_c", "air_temp_c", "rainfall"):
-                race[col] = np.nan
-            silver = SilverLapSchema.validate(race[list(SilverLapSchema.to_schema().columns)])
-            frames.append(silver_to_gold(silver, int(race["lap_number"].max())))
+        for _, session_laps in legacy.groupby(["year", "round_number", "session"]):
+            frames.append(rebuild_legacy_session(session_laps))
         provenance["sources"].append(
             {
                 "path": str(config.gold_path.resolve()),

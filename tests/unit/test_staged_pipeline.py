@@ -10,7 +10,7 @@ import pytest
 from ml.models.safety_car.train import SC_HORIZON, TARGET_COL, _build_sc_label
 from ml.models.tire_degradation.sequence_dataset import FEATURE_COLS, _build_windows
 from ml.pipelines.config import TrainingConfig
-from ml.pipelines.data import split_events
+from ml.pipelines.data import rebuild_legacy_session, split_events
 from ml.pipelines.policy import DynamicProgramming, HistoryEnv, historical_actions
 from services.ingestion.acquire import completed_events, join_weather
 from services.ingestion.transforms import bronze_to_silver, silver_to_gold
@@ -28,6 +28,18 @@ class ConstantModel:
 @pytest.fixture
 def gold(silver_laps_df):
     return silver_to_gold(silver_laps_df, 10)
+
+
+def test_legacy_sessions_are_rebuilt_from_their_silver_columns(silver_laps_df):
+    current = silver_to_gold(silver_laps_df.assign(track_status="71"), 10)
+    stored = current.assign(track_status_encoded=0, compound_encoded=5).drop(
+        columns=["lap_end_time_s", "track_temp_c", "air_temp_c", "rainfall"]
+    )
+    rebuilt = rebuild_legacy_session(stored)
+    assert rebuilt["track_status_encoded"].eq(3).all()
+    assert rebuilt["compound_encoded"].tolist() == current["compound_encoded"].tolist()
+    assert rebuilt[["lap_end_time_s", "rainfall"]].isna().all().all()
+    assert len(stored) == len(rebuilt) == len(silver_laps_df)
 
 
 def test_features_are_prefix_invariant(silver_laps_df):
