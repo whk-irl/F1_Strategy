@@ -14,9 +14,10 @@ def main() -> None:
     """Copy only explicit training events and record their source checksums."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", required=True)
+    parser.add_argument("--source", type=Path, default=Path("data/lake"))
+    parser.add_argument("--target", type=Path, default=Path("data/pit_training"))
     args = parser.parse_args()
-    source = Path("data/lake")
-    target = Path("data/pit_training")
+    source, target = args.source, args.target
     records = json.loads((source / "manifest.json").read_text())["sessions"]
     sessions = json.loads(
         (source / "openf1_raw/sessions_session_name-Race_year-2026.json").read_text()
