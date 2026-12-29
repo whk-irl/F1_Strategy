@@ -7,7 +7,7 @@ import logging
 from collections import deque
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import gymnasium as gym
 import numpy as np
@@ -43,8 +43,30 @@ def dry_races(df: pd.DataFrame) -> pd.DataFrame:
     return df[~wet & ~red].copy()
 
 
-def historical_actions(driver: pd.DataFrame) -> dict[int, int]:
-    """Label pit-in laps with the next recorded compound; future data is labels only."""
+def gate_races(df: pd.DataFrame, weather_scope: Literal["dry", "all"] = "dry") -> pd.DataFrame:
+    """Select gate races: dry events, or every event without a red flag (ADR 0008)."""
+    if weather_scope == "dry":
+        return dry_races(df)
+    if weather_scope != "all":
+        raise ValueError(f"Unknown weather scope: {weather_scope}")
+    red = (
+        df["track_status_encoded"].eq(4).groupby([df["year"], df["round_number"]]).transform("any")
+    )
+    return df[~red].copy()
+
+
+def historical_actions(driver: pd.DataFrame, *, wet_pit_actions: bool = False) -> dict[int, int]:
+    """Label pit-in laps with the next recorded compound; future data is labels only.
+
+    Args:
+        driver: One driver's laps in a race.
+        wet_pit_actions: Also label stops for intermediate (action 4) and wet (action 5)
+            tyres. Only environments built with ``wet_pit_actions`` accept those codes.
+
+    Returns:
+        Mapping from lap number to pit action, 0 meaning no stop.
+    """
+    allowed = (0, 1, 2, 3, 4) if wet_pit_actions else (0, 1, 2)
     rows = driver.sort_values("lap_number").reset_index(drop=True)
     actions = dict.fromkeys(rows["lap_number"].astype(int).tolist(), 0)
     for idx in range(len(rows)):
@@ -52,7 +74,7 @@ def historical_actions(driver: pd.DataFrame) -> dict[int, int]:
         if bool(row["pit_in_this_lap"]) and idx + 1 < len(rows):
             following = rows.iloc[idx + 1]
             compound = int(following["compound_encoded"])
-            if compound in (0, 1, 2) and following["lap_number"] == row["lap_number"] + 1:
+            if compound in allowed and following["lap_number"] == row["lap_number"] + 1:
                 actions[int(row["lap_number"])] = compound + 1
     return actions
 

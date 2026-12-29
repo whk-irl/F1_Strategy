@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 from services.ingestion.acquire import FEATURE_VERSION, file_sha256
@@ -123,6 +123,7 @@ def calibrate(
     opportunities: pd.DataFrame,
     *,
     practice: pd.DataFrame | None = None,
+    age_reference: Literal["own", "field_relative"] = "own",
 ) -> dict[str, Any]:
     """Fit observed stint trends and qualifying pace mapping on training races only."""
     event_keys = set(map(tuple, train[["year", "round_number"]].drop_duplicates().to_numpy()))
@@ -131,7 +132,7 @@ def calibrate(
     )
     if not opportunity_keys or not opportunity_keys.issubset(event_keys):
         raise ValueError("Telemetry calibration contains non-training events")
-    trends = fit_stint_trends(train)
+    trends = fit_stint_trends(train, age_reference)
     compounds = trends["compounds"]
     assert isinstance(compounds, dict)
     rates = []

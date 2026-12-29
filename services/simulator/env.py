@@ -71,7 +71,8 @@ from services.simulator.lap_simulator import (
 )
 from services.simulator.pit_time import DEFAULT_MODEL, load_pit_time_model, predict_pit_time
 
-_ACTION_TO_COMPOUND: dict[int, int] = {1: 0, 2: 1, 3: 2}
+# Actions 4 and 5 (intermediate, wet) exist only with ``wet_pit_actions`` (ADR 0008).
+_ACTION_TO_COMPOUND: dict[int, int] = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}
 
 # ---------------------------------------------------------------------------
 # Module-level caches
@@ -261,6 +262,10 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         sc_model: Optional loaded SC model; SC prob defaults to 0.0 if None.
         pit_loss_s: Seconds added on each pit-in lap (default 25 s).
         noise_std: Gaussian noise std added to simulated lap times (default 0.2 s).
+        replay_mode: Use recorded lap times instead of simulated ones.
+        use_measured_pit_model: Use the measured pit-time model when it exists.
+        wet_pit_actions: Accept intermediate (4) and wet (5) pit actions, for replaying
+            recorded choices only.
     """
 
     metadata: ClassVar[dict[str, Any]] = {"render_modes": []}  # type: ignore[misc]
@@ -275,10 +280,14 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         noise_std: float = 0.2,
         replay_mode: bool = False,
         use_measured_pit_model: bool = True,
+        wet_pit_actions: bool = False,
     ) -> None:
         super().__init__()
 
-        self.action_space = spaces.Discrete(4)
+        # Wet pit actions replay recorded choices; no crossover cost is modelled, so
+        # compound-choosing policies must not be trained with them (ADR 0008).
+        self.wet_pit_actions = wet_pit_actions
+        self.action_space = spaces.Discrete(6 if wet_pit_actions else 4)
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(OBS_DIM,), dtype=np.float32
         )
@@ -568,7 +577,8 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         """Advance one lap.
 
         Args:
-            action: 0=stay, 1=pit/soft, 2=pit/medium, 3=pit/hard.
+            action: 0=stay, 1=pit/soft, 2=pit/medium, 3=pit/hard; with
+                ``wet_pit_actions`` also 4=pit/intermediate, 5=pit/wet.
 
         Returns:
             (obs, reward, terminated, truncated, info) per Gymnasium API.

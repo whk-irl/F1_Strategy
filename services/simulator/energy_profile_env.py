@@ -93,7 +93,9 @@ class ProfileEnergyEnv(F1RaceEnv):
             raise ValueError("Invalid tyre trend rates")
         self.profile, self.tyre_rates, self.pit_model = profile, tyre_rates, pit_model
         super().__init__(*args, **kwargs)
-        self.action_space = spaces.Discrete(12)
+        # Three battery modes for every pit action of the base environment.
+        pit_actions = 6 if self.wet_pit_actions else 4
+        self.action_space = spaces.Discrete(3 * pit_actions)
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(OBS_DIM + 2,), dtype=np.float32)
         self.energy_mj = profile.initial_mj
         self.energy_tyre_loss_s = 0.0

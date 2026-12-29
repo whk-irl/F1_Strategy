@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -19,15 +19,17 @@ from ml.pipelines.config import TrainingConfig
 from ml.pipelines.data import load_dataset, split_events, split_manifest
 from ml.pipelines.energy_fresh_data import attach_pace, calibrate, sprint_manifest
 from ml.pipelines.pit_time import build_pit_frame, fit_pit_model
-from ml.pipelines.policy import dry_races, historical_actions
+from ml.pipelines.policy import gate_races, historical_actions
 from ml.pipelines.train import code_fingerprint, validate_policy_simulator
 from ml.pipelines.world_models import train_boosters
 
 
-def eligible_pool(df: pd.DataFrame) -> list[tuple[pd.DataFrame, Any]]:
-    """Use dry races and qualifying-covered drivers who reached race distance."""
-    pool = []
-    for _, race in dry_races(df).groupby(["year", "round_number", "session"]):
+def eligible_pool(
+    df: pd.DataFrame, weather_scope: Literal["dry", "all"] = "dry"
+) -> list[tuple[pd.DataFrame, Any]]:
+    """Use gate races and qualifying-covered drivers who reached race distance."""
+    pool: list[tuple[pd.DataFrame, Any]] = []
+    for _, race in gate_races(df, weather_scope).groupby(["year", "round_number", "session"]):
         last = int(race.lap_number.max())
         drivers = []
         for driver, group in race.groupby("driver_number"):
@@ -41,7 +43,7 @@ def eligible_pool(df: pd.DataFrame) -> list[tuple[pd.DataFrame, Any]]:
         if len(drivers) >= 3:
             pool.extend((race, driver) for driver in drivers)
     if not pool:
-        raise ValueError("No eligible dry, full-distance driver/race pairs")
+        raise ValueError("No eligible full-distance driver/race pairs")
     return pool
 
 
@@ -59,13 +61,15 @@ def validate_qualifying_simulator(
     rates: tuple[float, float, float],
     official: pd.DataFrame,
     pit_model: dict[str, Any],
+    weather_scope: Literal["dry", "all"] = "dry",
 ) -> dict[str, Any]:
     """Test pre-event-initialized simulator rankings on development races."""
     groups: dict[tuple[int, int], list[tuple[float, float]]] = {}
     truth = official.set_index(["year", "round_number", "driver_number"])
     if not truth.index.is_unique:
         raise ValueError("Duplicate official driver classifications")
-    for race, driver in eligible_pool(df):
+    wet = weather_scope == "all"
+    for race, driver in eligible_pool(df, weather_scope):
         identity = (int(race.year.iloc[0]), int(race.round_number.iloc[0]), str(driver))
         if identity not in truth.index:
             continue
@@ -81,10 +85,11 @@ def validate_qualifying_simulator(
             tyre_rates=rates,
             pit_model=pit_model,
             noise_std=0.0,
+            wet_pit_actions=wet,
         )
         inner.reset(seed=42)
         rows = race[race.driver_number.eq(driver)].sort_values("lap_number")
-        actions = historical_actions(rows)
+        actions = historical_actions(rows, wet_pit_actions=wet)
         for lap in range(1, inner._total_laps + 1):
             inner.step(actions.get(lap, 0) * 3 + 1)
         actual = float(result.position)
@@ -102,7 +107,12 @@ def validate_qualifying_simulator(
             raise ValueError("Undefined development correlation")
         results.append({"year": year, "round": rnd, "drivers": len(pairs), "rho": score})
     mean = float(np.mean([x["rho"] for x in results])) if results else 0.0
-    return {"races": results, "mean_rho": mean, "passed": bool(results and mean >= 0.7)}
+    return {
+        "races": results,
+        "mean_rho": mean,
+        "passed": bool(results and mean >= 0.7),
+        "weather_scope": weather_scope,
+    }
 
 
 def main() -> None:
@@ -201,7 +211,11 @@ def main() -> None:
     ):
         raise ValueError("Official classifications must cover exactly the development races")
     calibration = calibrate(
-        splits["finetune"][splits["finetune"].year.eq(2026)], pace, opportunities, practice=practice
+        splits["finetune"][splits["finetune"].year.eq(2026)],
+        pace,
+        opportunities,
+        practice=practice,
+        age_reference=config.tyre_trend_age_reference,
     )
     profile = EnergyProfile(
         **{**calibration["profile"], "requests_mj": tuple(calibration["profile"]["requests_mj"])}
@@ -213,7 +227,12 @@ def main() -> None:
     write_json(args.output / "world_models.json", metrics)
     legacy = validate_simulator(splits["gate"], tire, min_spearman=config.min_spearman)
     policy = validate_policy_simulator(
-        splits["gate"], tire, sc, config.min_spearman, use_measured_pit_model=False
+        splits["gate"],
+        tire,
+        sc,
+        config.min_spearman,
+        use_measured_pit_model=False,
+        weather_scope=config.weather_scope,
     )
     causal_val = attach_pace(
         development,
@@ -225,7 +244,7 @@ def main() -> None:
         form_model=calibration["prior_race_pace_model"] if practice is None else None,
     )
     recent = validate_qualifying_simulator(
-        causal_val, tire, sc, profile, rates, official, pit_model
+        causal_val, tire, sc, profile, rates, official, pit_model, config.weather_scope
     )
     gates = {"legacy": legacy, "policy_environment": policy, "qualifying_initialized_2026": recent}
     write_json(args.output / "gates.json", gates)

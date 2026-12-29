@@ -14,7 +14,7 @@ import platform
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -29,7 +29,7 @@ from sklearn.metrics import average_precision_score, mean_absolute_error
 from ml.models.tire_degradation.train import FEATURE_COLS as TIRE_FEATURES
 from ml.pipelines.config import TrainingConfig
 from ml.pipelines.data import load_dataset, split_events, split_manifest
-from ml.pipelines.policy import dry_races, fit_policy, historical_actions
+from ml.pipelines.policy import fit_policy, gate_races, historical_actions
 from ml.pipelines.report import paired_event_difference, write_report
 from ml.pipelines.world_models import (
     BoosterPredictor,
@@ -49,10 +49,12 @@ def validate_policy_simulator(
     threshold: float,
     *,
     use_measured_pit_model: bool = True,
+    weather_scope: Literal["dry", "all"] = "dry",
 ) -> dict[str, Any]:
     """Gate the actual RL environment using historical actions, without recorded-time replay."""
     scores = []
-    for (year, rnd), race in dry_races(df).groupby(["year", "round_number"]):
+    wet = weather_scope == "all"
+    for (year, rnd), race in gate_races(df, weather_scope).groupby(["year", "round_number"]):
         simulated, actual = [], []
         total = int(race["lap_number"].max())
         for driver, rows in race.groupby("driver_number"):
@@ -67,9 +69,10 @@ def validate_policy_simulator(
                 noise_std=0.0,
                 replay_mode=False,
                 use_measured_pit_model=use_measured_pit_model,
+                wet_pit_actions=wet,
             )
             inner.reset(seed=42)
-            actions = historical_actions(rows)
+            actions = historical_actions(rows, wet_pit_actions=wet)
             for lap in range(1, total + 1):
                 inner.step(actions.get(lap, 0))
             simulated.append(inner._cumulative_time_s)
@@ -94,7 +97,8 @@ def validate_policy_simulator(
         "mean_rho": mean,
         "passed": bool(scores and mean >= threshold),
         "races": scores,
-        "scope": "dry events without red flags; drivers completing the lead-lap distance",
+        "scope": ("events without red flags" if wet else "dry events without red flags")
+        + "; drivers completing the lead-lap distance",
     }
 
 
