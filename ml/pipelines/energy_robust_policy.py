@@ -24,6 +24,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from ml.models.strategy_policy.adaptive_battery import (
     AdaptiveBatteryGate,
     BoundedBatteryGate,
+    RaceBatteryGate,
     completed_field_laps,
     race_start_offset,
 )
@@ -199,7 +200,9 @@ def evaluate(
         total, reward_sum, recovery, deployment = 0.0, 0.0, 0.0, 0.0
         previous: PriorEnergyObservation | None = None
         gate = (
-            BoundedBatteryGate(**(gate_options or {}))
+            RaceBatteryGate(**(gate_options or {}))
+            if kind == "race_bounded"
+            else BoundedBatteryGate(**(gate_options or {}))
             if kind == "bounded"
             else AdaptiveBatteryGate(**(gate_options or {}))
             if kind == "adaptive"
@@ -219,7 +222,7 @@ def evaluate(
                 values = energy_features(before, profile.capacity_mj, pits[lap:])
                 with torch.no_grad():
                     mode = int(torch.argmax(model(torch.from_numpy(values))).item())
-            elif kind in ("robust", "adaptive", "bounded"):
+            elif kind in ("robust", "adaptive", "bounded", "race_bounded"):
                 assert model is not None
                 values = robust_features(
                     before, profile.capacity_mj, pits[lap:], last_status, previous
@@ -259,6 +262,7 @@ def evaluate(
                     pit=bool(pit),
                     deployed_mj=info["synthetic_deployment_mj"],
                     balanced_request_mj=profile.requests_mj[1],
+                    **({"lap_number": lap + 1} if isinstance(gate, RaceBatteryGate) else {}),
                 )
             previous = PriorEnergyObservation(before, mode, info["synthetic_recovery_mj"])
             total += info["sim_lap_time_s"]

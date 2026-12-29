@@ -39,7 +39,8 @@ samples around a recorded circuit trace, with smooth interpolation between sampl
 - **Strategy Lab:** compare the baked model experiments and read the latest published
   pretraining and fine-tuning results.
 - **Battery strategy:** run a hypothetical battery-policy comparison inside Driver
-  Focus, with adjustable recovery, starting charge, pace and tyre assumptions. These
+  Focus for the selected race's remaining laps or the prepared next Grand Prix.
+  Set recovery, starting charge, pace, tyre and next-stop assumptions. These
   values are simulated; the race feed does not provide measured battery energy.
 
 Historical replay is free, with OpenF1 coverage from 2023 onwards. The first load of
@@ -93,13 +94,19 @@ for exploring those experiments. The published model card and chart also ship wi
 the app; full checkpoints and MLflow runs remain local generated artifacts.
 
 The battery simulation looks for the research checkpoint and its training summary under
-`runs/energy-2023-monitor006-seed-42`. Set `PITWALL_BATTERY_RUN` to another
-compatible run directory if needed. The checkpoint and summary must stay together;
+`runs/race-policy-v3-seed-42`. Set `PITWALL_BATTERY_RUN` to another
+compatible `race-v3` run directory if needed. The checkpoint and summary must stay together;
 the app verifies their checksum and uses the summary's battery-gate settings. Generated
 model artifacts are not included in the repository, so the panel shows an unavailable
 message until they are supplied. The battery policy is experimental and not promoted.
-See the [battery experiment](docs/experiments/2026-11-25-monitor-2023-sprints.md)
-for its validation and limitations.
+See the [Abu Dhabi readiness report](docs/experiments/2026-12-05-abu-dhabi-readiness.md)
+and [preceding battery experiment](docs/experiments/2026-11-25-monitor-2023-sprints.md)
+for validation and limitations.
+
+The [next-race guide](docs/guides/next-race.md) describes how to create an as-of
+practice/qualifying snapshot before a Grand Prix and validate the experimental
+policy. Race Center loads the checked snapshot from `runs/next-race` (override
+with `PITWALL_NEXT_RACE`). It does not fetch the target race's outcomes during preparation.
 
 For live access, set `OPENF1_TOKEN` on the server, or `OPENF1_USERNAME` and
 `OPENF1_PASSWORD` for automatic token renewal. `.env.example` lists optional settings.

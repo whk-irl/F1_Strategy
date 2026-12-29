@@ -18,6 +18,8 @@
       <div class="selectors"><label class="sr-only" for="season">Season</label><select id="season" aria-label="Season"></select><label class="sr-only" for="session">Race</label><select id="session" aria-label="Race"></select></div>
     </div>
   </section>
+  <section id="next-race" class="next-race" aria-label="Next race preparation" hidden><strong id="next-race-title"></strong><span id="next-race-detail"></span></section>
+  <section id="battery-standby" class="panel battery-standby" aria-label="Prepared race battery preview" hidden></section>
   <section id="notice" class="notice" hidden><span class="notice-icon">◉</span><span class="eyebrow">RACE CONTROL</span><h2 id="notice-title"></h2><p id="notice-detail"></p><button id="return-replay" class="primary">Watch a recorded race →</button><button id="retry" class="outline">Retry connection</button></section>
   <div id="race-content" hidden>
     <section class="race-strip" aria-label="Session status">
@@ -51,19 +53,22 @@
           <div class="driver-identity"><span class="driver-number" id="driver-number">1</span><div><h3 id="driver-name">—</h3><span id="driver-team">—</span></div><b id="driver-position">P—</b></div>
           <div class="driver-stats"><div><span>INTERVAL</span><b id="driver-interval">—</b></div><div><span>PIT STOPS</span><b id="driver-stops">0</b></div><div><span>LAST PIT LANE</span><b id="driver-last-pit">—</b></div><div><span>CURRENT LAP</span><b id="driver-lap">—</b></div></div>
           <div class="tyre-state"><span id="tyre-badge" class="tyre medium">M</span><div><b id="tyre-name">MEDIUM</b><span id="tyre-age">— LAPS ON TYRE</span></div><span id="stint-label">STINT —</span></div><div id="stint-history" class="stint-history" aria-label="Recorded tyre stint history"></div>
-          <div class="inline-battery" aria-label="Battery policy simulation">
+          <div id="battery-home"><div id="battery-panel" class="inline-battery" aria-label="Battery policy simulation">
             <div class="battery-heading"><h3>Battery strategy</h3><span>SIMULATED</span></div>
-            <p>Live battery charge is unavailable. Try a hypothetical 20-lap scenario; it is not the selected driver's telemetry.</p>
+            <p>Preview the remaining race using assumed charge and recovery. Measured battery energy is unavailable.</p>
+            <label class="battery-context-label" for="battery-target">Race context</label><select id="battery-target"></select>
+            <p id="battery-context"></p>
             <div class="battery-controls">
               <label for="battery-recovery">Recovery <small>MJ/lap</small><input id="battery-recovery" type="number" required min="0" max="5" step="0.1" value="2.4"></label>
               <label for="battery-pace">Pace benefit <small>s/MJ</small><input id="battery-pace" type="number" required min="0" max="0.8" step="0.05" value="0.4"></label>
               <label for="battery-tyre">Tyre effect <small>s/MJ/lap</small><input id="battery-tyre" type="number" required min="0" max="0.08" step="0.005" value="0.01"></label>
               <label for="battery-charge">Start charge <small>MJ</small><input id="battery-charge" type="number" required min="0" max="4" step="0.1" value="2"></label>
             </div>
-            <button id="battery-run" class="battery-run">Run simulated strategy →</button>
+            <label class="battery-pit-label" for="battery-pit">Planned next pit lap (0 = none)<input id="battery-pit" type="number" required min="0" max="100" step="1" value="0"></label>
+            <button id="battery-run" class="battery-run">Preview remaining race →</button>
             <div id="battery-result" class="battery-result" role="status" aria-live="polite"></div>
-            <p class="battery-footnote">Compared with balanced deployment on the same simulated laps and idealized reference cars.</p>
-          </div>
+            <p class="battery-footnote">Experimental policy; compare with balanced deployment using the same assumed pit plan and idealized reference cars.</p>
+          </div></div>
         </section>
         <section class="panel strategy-panel" aria-label="Strategy reference">
           <div class="panel-heading"><h2>Strategy desk</h2><span class="strategy-badge">REFERENCE</span></div>

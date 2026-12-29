@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 load_dotenv()
 
-_RELEASE = "2026-11-25-inline-battery"
+_RELEASE = "2026-12-05-race-v3-readiness"
 
 
 def _refresh_release_modules() -> None:
@@ -23,6 +23,10 @@ def _refresh_release_modules() -> None:
         "services.live.race_data",
         "services.simulator.circuits",
         "services.simulator.pit_time",
+        "services.live.race_preparation",
+        "services.frontend.battery_context",
+        "ml.models.strategy_policy.adaptive_battery",
+        "ml.pipelines.energy_robust_policy",
         "services.frontend.race_center",
         "services.frontend.strategy_lab",
         "services.frontend.battery_lab",
