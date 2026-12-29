@@ -42,6 +42,12 @@ class BronzeLapSchema(pa.DataFrameModel):
     )
     TyreLife: Series[float] = pa.Field(nullable=True, ge=0)
     FreshTyre: Series[bool] = pa.Field(nullable=True)
+    StintSource: Series[str] | None = pa.Field(
+        nullable=True,
+        isin=["feed", "pit_exit", "unresolved", "missing"],
+        description="OpenF1 only: whether the feed's stint laps were kept, moved to "
+        "pit exits, or unusable (ADR 0010).",
+    )
 
     # Race state
     Position: Series[float] = pa.Field(nullable=True, ge=1)
@@ -50,7 +56,7 @@ class BronzeLapSchema(pa.DataFrameModel):
         description="Comma-joined status codes from the timing feed.",
     )
     IsAccurate: Series[bool] = pa.Field(
-        description="FastF1 flag — False for laps with missing timing data.",
+        description="FastF1's accuracy flag. OpenF1 laps are flagged by the same rule (ADR 0011).",
     )
 
     class Config:
