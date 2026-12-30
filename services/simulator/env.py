@@ -50,7 +50,7 @@ Reward:
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -71,7 +71,8 @@ from services.simulator.lap_simulator import (
 )
 from services.simulator.pit_time import DEFAULT_MODEL, load_pit_time_model, predict_pit_time
 
-_ACTION_TO_COMPOUND: dict[int, int] = {1: 0, 2: 1, 3: 2}
+# Actions 4 and 5 (intermediate, wet) exist only with ``wet_pit_actions`` (ADR 0008).
+_ACTION_TO_COMPOUND: dict[int, int] = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}
 
 # ---------------------------------------------------------------------------
 # Module-level caches
@@ -80,10 +81,24 @@ _ACTION_TO_COMPOUND: dict[int, int] = {1: 0, 2: 1, 3: 2}
 #   (year, round, driver) is reset again within the same process.
 #
 # _TIRE_TABLE_CACHE: avoids re-running batch tire model inference when the
-#   same (driver baseline_delta, round_num) combination is seen again.
+#   same model is asked for the same driver baseline_delta again.
 # ---------------------------------------------------------------------------
 _RACE_ARRAY_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
-_TIRE_TABLE_CACHE: dict[tuple[int, float], np.ndarray] = {}
+
+
+class _TireTableEntry(NamedTuple):
+    """A precomputed tyre table and the model that predicted it."""
+
+    model: Any
+    table: np.ndarray
+
+
+_TIRE_TABLE_CACHE: dict[tuple[int, float], _TireTableEntry] = {}
+# One model needs a table for each race and driver, about 2,300 in the 2022-2026 data,
+# and predicting an evicted table again costs a model pass over 19,500 rows on reset.
+# The bound leaves room for several times that many. A table takes 78 kB, so a full
+# cache holds 640 MB.
+_TIRE_TABLE_CACHE_MAX_ENTRIES: int = 8192
 
 # Tire table quantisation — race_progress binned into 25 steps of 0.04 each.
 _RP_BINS: int = 25
@@ -261,6 +276,10 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         sc_model: Optional loaded SC model; SC prob defaults to 0.0 if None.
         pit_loss_s: Seconds added on each pit-in lap (default 25 s).
         noise_std: Gaussian noise std added to simulated lap times (default 0.2 s).
+        replay_mode: Use recorded lap times instead of simulated ones.
+        use_measured_pit_model: Use the measured pit-time model when it exists.
+        wet_pit_actions: Accept intermediate (4) and wet (5) pit actions, for replaying
+            recorded choices only.
     """
 
     metadata: ClassVar[dict[str, Any]] = {"render_modes": []}  # type: ignore[misc]
@@ -275,10 +294,14 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         noise_std: float = 0.2,
         replay_mode: bool = False,
         use_measured_pit_model: bool = True,
+        wet_pit_actions: bool = False,
     ) -> None:
         super().__init__()
 
-        self.action_space = spaces.Discrete(4)
+        # Wet pit actions replay recorded choices; no crossover cost is modelled, so
+        # compound-choosing policies must not be trained with them (ADR 0008).
+        self.wet_pit_actions = wet_pit_actions
+        self.action_space = spaces.Discrete(6 if wet_pit_actions else 4)
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(OBS_DIM,), dtype=np.float32
         )
@@ -348,14 +371,10 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         # (compound × tyre_life × race_progress × is_fresh) grid.
         # All subsequent step() calls use an O(1) numpy index lookup
         # instead of creating a DataFrame and invoking LightGBM pyfunc.
-        tire_cache_key = (id(self._tire_model), round(self._baseline_delta, 3))
         if self._replay_mode:
             self._tire_table = np.zeros((6, _MAX_TYRE_LIFE, _RP_BINS, 2), dtype=np.float32)
-        elif tire_cache_key not in _TIRE_TABLE_CACHE:
-            _TIRE_TABLE_CACHE[tire_cache_key] = self._build_tire_table()
-            self._tire_table = _TIRE_TABLE_CACHE[tire_cache_key]
         else:
-            self._tire_table = _TIRE_TABLE_CACHE[tire_cache_key]
+            self._tire_table = self._cached_tire_table()
 
         field_df = race_df[~agent_mask]
         self._build_arrays(field_df, race_df)
@@ -374,6 +393,24 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
                 if len(vals):
                     return float(vals.mean())
         return None
+
+    def _cached_tire_table(self) -> np.ndarray:
+        """Return this model's tyre table for the driver baseline, predicting it only on a miss.
+
+        Returns:
+            NumPy array of shape (6, _MAX_TYRE_LIFE, _RP_BINS, 2).
+        """
+        cache_key = (id(self._tire_model), round(self._baseline_delta, 3))
+        cached = _TIRE_TABLE_CACHE.get(cache_key)
+        if cached is not None and cached.model is self._tire_model:
+            return cached.table
+        table = self._build_tire_table()
+        if len(_TIRE_TABLE_CACHE) >= _TIRE_TABLE_CACHE_MAX_ENTRIES:
+            _TIRE_TABLE_CACHE.pop(next(iter(_TIRE_TABLE_CACHE)))
+        # An id is unique only among live objects. Without the model held here, a later
+        # model allocated at its address would take its id and be served this table.
+        _TIRE_TABLE_CACHE[cache_key] = _TireTableEntry(self._tire_model, table)
+        return table
 
     def _build_tire_table(self) -> np.ndarray:
         """Batch-predict tire degradation over the full input grid.
@@ -568,7 +605,8 @@ class F1RaceEnv(gym.Env[np.ndarray, int]):
         """Advance one lap.
 
         Args:
-            action: 0=stay, 1=pit/soft, 2=pit/medium, 3=pit/hard.
+            action: 0=stay, 1=pit/soft, 2=pit/medium, 3=pit/hard; with
+                ``wet_pit_actions`` also 4=pit/intermediate, 5=pit/wet.
 
         Returns:
             (obs, reward, terminated, truncated, info) per Gymnasium API.

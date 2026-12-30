@@ -89,7 +89,7 @@ def main() -> None:
             "distance_source": "observed_max_lap",
             "circuit_reference_round": LOCATION_REFERENCE.get(location, 0),
             "files": files,
-            "quality_note": "Lap accuracy inferred from sector sum; deleted laps unavailable",
+            "quality_note": "Lap accuracy by FastF1's rule (ADR 0011); deleted laps unavailable",
         }
         write_json(args.output / "manifest.json", manifest)
         print(f"Acquired {args.year}/{rnd:02d}/S: {location}, {len(gold)} laps", flush=True)

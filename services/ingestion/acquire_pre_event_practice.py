@@ -40,12 +40,21 @@ def main() -> None:
         path = root / "raw" / f"laps_session_key-{session_key}.json"
         if len(driver_pace) < 10:
             provenance.append(
-                {"year": record["year"], "round": record["round"],
-                 "race_session": record["race_session"], "practice_session_key": session_key,
-                 "status": "insufficient_coverage", "drivers": len(driver_pace),
-                 "raw": str(path), "sha256": file_sha256(path)}
+                {
+                    "year": record["year"],
+                    "round": record["round"],
+                    "race_session": record["race_session"],
+                    "practice_session_key": session_key,
+                    "status": "insufficient_coverage",
+                    "drivers": len(driver_pace),
+                    "raw": str(path),
+                    "sha256": file_sha256(path),
+                }
             )
-            print(f"Insufficient practice coverage for {session_key}; retaining missing values", flush=True)
+            print(
+                f"Insufficient practice coverage for {session_key}; retaining missing values",
+                flush=True,
+            )
             continue
         output = pd.DataFrame(
             {

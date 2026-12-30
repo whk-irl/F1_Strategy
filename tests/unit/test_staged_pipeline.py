@@ -10,10 +10,11 @@ import pytest
 from ml.models.safety_car.train import SC_HORIZON, TARGET_COL, _build_sc_label
 from ml.models.tire_degradation.sequence_dataset import FEATURE_COLS, _build_windows
 from ml.pipelines.config import TrainingConfig
-from ml.pipelines.data import split_events
+from ml.pipelines.data import rebuild_legacy_session, split_events
 from ml.pipelines.policy import DynamicProgramming, HistoryEnv, historical_actions
 from services.ingestion.acquire import completed_events, join_weather
 from services.ingestion.transforms import bronze_to_silver, silver_to_gold
+from services.simulator import env as env_module
 from services.simulator.env import F1RaceEnv
 
 
@@ -25,9 +26,31 @@ class ConstantModel:
         return np.full(len(frame), self.value)
 
 
+class CountingModel(ConstantModel):
+    def __init__(self, value=0.0):
+        super().__init__(value)
+        self.calls = 0
+
+    def predict(self, frame):
+        self.calls += 1
+        return super().predict(frame)
+
+
 @pytest.fixture
 def gold(silver_laps_df):
     return silver_to_gold(silver_laps_df, 10)
+
+
+def test_legacy_sessions_are_rebuilt_from_their_silver_columns(silver_laps_df):
+    current = silver_to_gold(silver_laps_df.assign(track_status="71"), 10)
+    stored = current.assign(track_status_encoded=0, compound_encoded=5).drop(
+        columns=["lap_end_time_s", "track_temp_c", "air_temp_c", "rainfall"]
+    )
+    rebuilt = rebuild_legacy_session(stored)
+    assert rebuilt["track_status_encoded"].eq(3).all()
+    assert rebuilt["compound_encoded"].tolist() == current["compound_encoded"].tolist()
+    assert rebuilt[["lap_end_time_s", "rainfall"]].isna().all().all()
+    assert len(stored) == len(rebuilt) == len(silver_laps_df)
 
 
 def test_features_are_prefix_invariant(silver_laps_df):
@@ -158,6 +181,52 @@ def test_tire_cache_includes_model_identity(gold):
     first = F1RaceEnv(gold, "1", ConstantModel(0.0))
     second = F1RaceEnv(gold, "1", ConstantModel(2.0))
     assert not np.array_equal(first._tire_table, second._tire_table)
+
+
+def test_tire_table_is_not_inherited_through_a_recycled_model_id(gold, monkeypatch):
+    monkeypatch.setattr(env_module, "_TIRE_TABLE_CACHE", {})
+    retired = ConstantModel(0.0)
+    F1RaceEnv(gold, "1", retired)
+    recycled_id = id(retired)
+    del retired
+    successor = ConstantModel(2.0)
+    # CPython gives a collected object's id to the next object allocated at its address.
+    # The allocator cannot be made to do that on demand, so the simulator is told it did.
+    monkeypatch.setattr(
+        env_module,
+        "id",
+        lambda obj: recycled_id if obj is successor else id(obj),
+        raising=False,
+    )
+    assert np.unique(F1RaceEnv(gold, "1", successor)._tire_table).tolist() == [2.0]
+
+
+def test_model_churn_never_serves_another_models_tire_table(gold, monkeypatch):
+    monkeypatch.setattr(env_module, "_TIRE_TABLE_CACHE", {})
+    # A cache that keeps its models alive keeps their addresses taken, so a small bound
+    # makes it let them go. raising=False lets the test also judge a cache with no bound.
+    monkeypatch.setattr(env_module, "_TIRE_TABLE_CACHE_MAX_ENTRIES", 4, raising=False)
+    addresses, recycled = set(), 0
+    for value in range(1, 51):
+        model = ConstantModel(float(value))
+        recycled += id(model) in addresses
+        addresses.add(id(model))
+        assert np.unique(F1RaceEnv(gold, "1", model)._tire_table).tolist() == [model.value]
+    if not recycled:
+        pytest.skip("the allocator reused no model address, so nothing was put to the test")
+
+
+def test_tire_cache_is_bounded_and_evicts_the_oldest_table(gold, monkeypatch):
+    cache = {}
+    monkeypatch.setattr(env_module, "_TIRE_TABLE_CACHE", cache)
+    monkeypatch.setattr(env_module, "_TIRE_TABLE_CACHE_MAX_ENTRIES", 2)
+    models = [CountingModel(float(value)) for value in range(3)]
+    for model in (*models, models[2], models[0]):
+        table = F1RaceEnv(gold, "1", model)._tire_table
+        assert np.unique(table).tolist() == [model.value]
+    assert len(cache) == 2
+    # Only the first model's table was evicted, so only that model predicted twice.
+    assert [model.calls for model in models] == [2, 1, 1]
 
 
 def test_history_does_not_cross_episode_boundary(gold):

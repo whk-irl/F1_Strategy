@@ -38,6 +38,8 @@ class TrainingConfig(BaseModel):
     eval_episodes: int = Field(default=40, ge=1)
     eval_frequency: int = Field(default=25_000, ge=1)
     min_spearman: float = Field(default=0.7, ge=0.7, le=1.0)
+    tyre_trend_age_reference: Literal["own", "field_relative"] = "own"
+    weather_scope: Literal["dry", "all"] = "dry"
     learning_rate: float = Field(default=3e-4, gt=0)
     finetune_learning_rate: float = Field(default=5e-5, gt=0)
     device: Literal["auto", "cpu", "cuda"] = "auto"

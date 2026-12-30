@@ -96,7 +96,10 @@ def main() -> None:
     if args.monitor_fine_grid:
         args.monitor_grid = True
         configurations = {
-            f"monitor{int(value * 100):03d}": {"tyre_risk_budget_s": 3.60, "monitor_min_gain_s": value}
+            f"monitor{int(value * 100):03d}": {
+                "tyre_risk_budget_s": 3.60,
+                "monitor_min_gain_s": value,
+            }
             for value in (0.06, 0.07, 0.08, 0.09)
         }
     elif args.monitor_grid:

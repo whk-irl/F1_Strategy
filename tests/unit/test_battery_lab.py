@@ -32,3 +32,9 @@ def test_checkpoint_hash_is_verified_before_load(tmp_path):
     (tmp_path / "best.pt").write_bytes(b"invalid")
     with pytest.raises(ValueError, match="does not match"):
         load_policy(tmp_path)
+
+
+def test_preview_raises_risk_bound_to_the_selected_tyre_assumption():
+    profile = EnergyProfile(excess_tyre_s_per_mj=0.08)
+    result = simulate(profile, 8, 0, 0, ConserveModel(), {"tyre_risk_budget_s": 0.04})
+    assert "Push" not in result.Mode.tolist()

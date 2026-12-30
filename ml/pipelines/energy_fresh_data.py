@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import pandas as pd
 from services.ingestion.acquire import FEATURE_VERSION, file_sha256
@@ -17,7 +17,7 @@ from ml.models.tire_degradation.empirical_trends import fit_stint_trends
 
 def sprint_manifest(root: Path) -> dict[str, Any]:
     """Load and verify all sprint partitions without using their race outcomes."""
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest: dict[str, Any] = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     for key, row in manifest["sessions"].items():
         year, rnd, session = key.split("/")
         path = root / f"gold/year={year}/round={int(rnd):02d}/session={session}/laps.parquet"
@@ -103,16 +103,16 @@ def prior_race_form(targets: pd.DataFrame, history: pd.DataFrame) -> pd.Series:
     )
     summaries = summaries[summaries.laps.ge(10) & summaries.pace.notna()]
     lookup = {
-        (int(year), str(driver)): group.sort_values("round_number")
+        (int(cast(Any, year)), str(driver)): group.sort_values("round_number")
         for (year, driver), group in summaries.groupby(["year", "driver_number"])
     }
     result = []
     for row in targets.itertuples(index=False):
-        prior = lookup.get((int(row.year), str(row.driver_number)))
+        prior = lookup.get((int(cast(Any, row.year)), str(row.driver_number)))
         if prior is None:
             result.append(float("nan"))
             continue
-        prior = prior[prior.round_number.lt(int(row.round_number))].tail(3)
+        prior = prior[prior.round_number.lt(int(cast(Any, row.round_number)))].tail(3)
         result.append(float(prior.pace.median()) if not prior.empty else float("nan"))
     return pd.Series(result, index=targets.index, dtype=float)
 
@@ -123,6 +123,7 @@ def calibrate(
     opportunities: pd.DataFrame,
     *,
     practice: pd.DataFrame | None = None,
+    age_reference: Literal["own", "field_relative"] = "own",
 ) -> dict[str, Any]:
     """Fit observed stint trends and qualifying pace mapping on training races only."""
     event_keys = set(map(tuple, train[["year", "round_number"]].drop_duplicates().to_numpy()))
@@ -131,7 +132,7 @@ def calibrate(
     )
     if not opportunity_keys or not opportunity_keys.issubset(event_keys):
         raise ValueError("Telemetry calibration contains non-training events")
-    trends = fit_stint_trends(train)
+    trends = fit_stint_trends(train, age_reference)
     compounds = trends["compounds"]
     assert isinstance(compounds, dict)
     rates = []

@@ -17,6 +17,25 @@ If FastF1's timing feed is unavailable, choose `--provider openf1` directly. Ope
 2022–2025 gold table seeds older history; all derived features are rebuilt with the
 new causal definitions. Acquisition replaces whole matching legacy sessions.
 
+OpenF1 publishes no track status, and the lap numbers on its pit and stint records are
+unreliable. The archive decoder rebuilds all three from lap starts, the laps that begin
+in the pit lane and race-control messages (ADR 0010). Neutralizations and red flags
+come from whole-track messages. A yellow flag in any sector is a yellow for every car
+on track, as in FastF1's status (ADR 0012). The decoder flags accurate laps by the
+rule FastF1 applies to the earlier years, and never the opening lap (ADR 0011). Each
+OpenF1 session in a lake manifest records its `decoder_version` and a `quality` block
+of counts worth checking after acquisition. After a decoder change, re-derive a
+lake's races from the responses it retains, without the network:
+
+```powershell
+uv run python -m services.ingestion.openf1_archive --root data/lake_copy
+```
+
+Run it on a copy of the lake. A rebuild changes partition checksums, so worlds and
+snapshots verified against the original stop verifying. A world also verifies only
+under the operating system that built it: its code fingerprint hashes each source
+file's path as that system spells it, and the file's bytes as checked out.
+
 Only races whose scheduled start was at least a day earlier are eligible. Future races
 and races in progress are not downloaded. The local profile requires enough 2026
 events to populate its explicit validation and test periods; missing splits fail.

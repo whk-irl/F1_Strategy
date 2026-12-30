@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any
 import streamlit as st
 import streamlit.components.v1 as components
 
+from services.frontend.battery_context import BatteryAssumptions, BatteryRaceContext
 from services.live.race_data import (
     RaceFeed,
     RaceFeedError,
@@ -43,32 +43,44 @@ def _telemetry(key: int, driver: int, origin: str, duration: float) -> list[list
     return load_telemetry(_feed(), key, driver, origin, duration)
 
 
-def _battery_scenario(values: Any) -> dict[str, Any]:
-    """Run an isolated battery example, independent of the selected car and race."""
-    if not isinstance(values, dict):
-        raise ValueError("Invalid battery assumptions")
-    limits = {"recovery": 5.0, "pace": 0.8, "tyre": 0.08, "charge": 4.0}
-    inputs = {name: float(values[name]) for name in limits}
-    if any(
-        not math.isfinite(value) or value < 0 or value > limits[name]
-        for name, value in inputs.items()
-    ):
-        raise ValueError("Battery assumptions are outside the allowed range")
+def _battery_scenario(values: Any, contexts: dict[str, Any]) -> dict[str, Any]:
+    """Preview the remaining distance from explicit energy assumptions."""
+    request = BatteryAssumptions.model_validate(values)
+    if request.target not in contexts:
+        raise ValueError("Race context is unavailable")
+    context_data = dict(contexts[request.target])
+    context_data["completed_laps"] = request.completed_laps if request.target == "current" else 0
+    context_data["last_status"] = request.last_status if request.target == "current" else 0
+    context = BatteryRaceContext.model_validate(context_data)
+    inputs = request.model_dump(include={"recovery", "pace", "tyre", "charge"})
     # Keep model imports out of Race Center until the user asks for a simulation.
     from services.frontend.battery_lab import DEFAULT_RUN, load_policy, simulate
     from services.simulator.energy_profile_env import EnergyProfile
 
-    model, options = load_policy(Path(os.environ.get("PITWALL_BATTERY_RUN", str(DEFAULT_RUN))))
+    model, options = load_policy(
+        Path(os.environ.get("PITWALL_BATTERY_RUN", str(DEFAULT_RUN))),
+        expected_gate_version="race-v3",
+    )
     profile = EnergyProfile(
         initial_mj=inputs["charge"],
         recovery_mj=inputs["recovery"],
         pace_s_per_mj=inputs["pace"],
         excess_tyre_s_per_mj=inputs["tyre"],
     )
-    candidate = simulate(profile, 20, 0, 0, model, options)
-    balanced = simulate(profile, 20, 0, 0, None)
+    pit = context.relative_pit_lap(request.pit_lap)
+    candidate = simulate(
+        profile, context.remaining_laps, pit, 0, model, options, initial_status=context.last_status
+    )
+    balanced = simulate(
+        profile, context.remaining_laps, pit, 0, None, initial_status=context.last_status
+    )
     return {
         "settings": inputs,
+        "context": {**context.model_dump(), "target": request.target, "pit_lap": request.pit_lap},
+        "remaining_laps": context.remaining_laps,
+        "policy_version": "race-v3",
+        "experimental": True,
+        "outside_recovery_training_range": not 1.2 <= request.recovery <= 3.6,
         "start_mode": str(candidate.Mode.iloc[0]),
         "final_charge_mj": float(candidate["Charge (MJ)"].iloc[-1]),
         "conserve_laps": int(candidate.Mode.eq("Conserve").sum()),
@@ -77,6 +89,37 @@ def _battery_scenario(values: Any) -> dict[str, Any]:
             candidate["Battery effect (s)"].sum() - balanced["Battery effect (s)"].sum()
         ),
     }
+
+
+def _prepared_race() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Expose a checked pre-race snapshot without downloading future race data."""
+    from services.live.race_preparation import load_preparation
+
+    root = Path(os.environ.get("PITWALL_NEXT_RACE", "runs/next-race"))
+    try:
+        prepared = load_preparation(root)
+        if prepared.race_laps is None:
+            return None, {}
+        label = "Abu Dhabi" if prepared.circuit_reference_round == 24 else prepared.target.location
+        context = BatteryRaceContext(
+            session_key=prepared.target.session_key,
+            label=f"{label} · pre-race",
+            total_laps=prepared.race_laps,
+            distance_source=str(prepared.distance_source),
+        )
+        summary = {
+            "label": label,
+            "date_start": prepared.target.date_start.isoformat(),
+            "race_laps": prepared.race_laps,
+            "as_of": prepared.as_of_utc.isoformat(),
+            "sessions": len(prepared.completed_sessions),
+            "policy_status": "Experimental candidate; battery inputs are assumptions",
+            "is_upcoming": timestamp(prepared.target.date_start)
+            > timestamp(datetime.now().astimezone()),
+        }
+        return summary, {"next": context.model_dump()}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, {}
 
 
 def _handle(event: Any) -> None:
@@ -97,7 +140,9 @@ def _handle(event: Any) -> None:
         st.session_state.workspace = "lab"
     elif action == "battery-simulate":
         try:
-            st.session_state.rc_battery_result = _battery_scenario(value)
+            st.session_state.rc_battery_result = _battery_scenario(
+                value, st.session_state.get("rc_battery_contexts", {})
+            )
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, TypeError):
             st.session_state.rc_battery_result = {
                 "error": (
@@ -124,13 +169,12 @@ def render_race_center() -> None:
     year = int(st.session_state.get("rc_year", datetime.now().year))
     driver = int(st.session_state.get("rc_driver", 1))
     mode = st.session_state.get("rc_mode", "replay")
+    archive_error = None
     try:
         catalog = session_catalog(feed, year)
     except RaceFeedError as error:
-        st.error(f"Race archive unavailable. {error}")
-        if st.button("Retry archive"):
-            st.rerun()
-        return
+        catalog = []
+        archive_error = str(error)
     meta = next(
         (item for item in catalog if item["session_key"] == st.session_state.get("rc_session")),
         next(
@@ -146,6 +190,7 @@ def render_race_center() -> None:
         "driver": driver,
         "battery_result": st.session_state.get("rc_battery_result"),
     }
+    base["next_race"], prepared_contexts = _prepared_race()
 
     def pit_estimate(race_meta: dict[str, Any]) -> dict[str, Any] | None:
         """Serve only past-race model statistics; current stops are blended in the UI."""
@@ -160,7 +205,12 @@ def render_race_center() -> None:
     def screen() -> None:
         payload = dict(base)
         try:
-            if mode == "live":
+            if archive_error and mode == "replay":
+                payload["notice"] = {
+                    "title": "Race archive unavailable.",
+                    "detail": archive_error,
+                }
+            elif mode == "live":
                 sessions = feed.get("sessions", {"session_key": "latest"}, ttl=15)
                 active = next(
                     (
@@ -216,6 +266,27 @@ def render_race_center() -> None:
                 "title": "The feed is taking a pit stop.",
                 "detail": f"{error}. Switch to a recorded race or retry the connection.",
             }
+        contexts = dict(prepared_contexts)
+        race = payload.get("race")
+        if race:
+            expected = prepared_contexts.get("next", {})
+            total = (
+                expected.get("total_laps")
+                if expected.get("session_key") == race["id"]
+                else (race["total_laps"] if mode == "replay" else None)
+            )
+            if total:
+                contexts["current"] = BatteryRaceContext(
+                    session_key=int(race["id"]),
+                    label=f"{race['meta'].get('location', 'Selected race')} · #{driver}",
+                    driver_number=driver,
+                    total_laps=int(total),
+                    distance_source=str(expected.get("distance_source"))
+                    if expected.get("session_key") == race["id"]
+                    else "Recorded session distance",
+                ).model_dump()
+        payload["battery_contexts"] = contexts
+        st.session_state.rc_battery_contexts = contexts
         event = _component(payload=payload, key="race_center", default=None)
         _handle(event)
 

@@ -21,6 +21,7 @@ import pandas as pd
 import torch
 from services.ingestion.acquire import file_sha256, write_json
 from services.simulator.energy_env import EnergyAssumptions, EnergyRaceEnv
+from services.simulator.env import F1RaceEnv
 from stable_baselines3 import PPO
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
@@ -36,7 +37,7 @@ from ml.pipelines.world_models import BoosterPredictor
 LOGGER = logging.getLogger(__name__)
 
 
-def scheduled_pits(inner: EnergyRaceEnv, planner: DynamicProgramming) -> tuple[bool, ...]:
+def scheduled_pits(inner: F1RaceEnv, planner: DynamicProgramming) -> tuple[bool, ...]:
     """Project the baseline's nominal pit plan without future recorded race events."""
     remaining = inner._total_laps - inner._lap + 1
     age, compound = inner._tyre_life, inner._compound
@@ -271,7 +272,7 @@ def main() -> None:
             )
             loss = -(targets * torch.log_softmax(model(batch), dim=1)).sum(dim=1).mean()
             optimizer.zero_grad()
-            loss.backward()
+            loss.backward()  # type: ignore[no-untyped-call]
             optimizer.step()
             loss_sum += float(loss.detach()) * len(batch)
         if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:

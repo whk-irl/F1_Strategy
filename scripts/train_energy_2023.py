@@ -23,9 +23,9 @@ from ml.pipelines.energy_refinement import event_weighted_delta
 from ml.pipelines.energy_robust_policy import RobustEnergyController, evaluate, examples
 from ml.pipelines.train import code_fingerprint
 from ml.pipelines.world_models import BoosterPredictor
+from scripts.holdout_2023_distances import apply_distances, verified_lengths
 from services.ingestion.acquire import file_sha256, write_json
 from torch.utils.data import DataLoader, TensorDataset
-from scripts.holdout_2023_distances import apply_distances, verified_lengths
 
 LOGGER = logging.getLogger(__name__)
 HOLDOUT = Path("data/holdout_2023_sprints")
@@ -70,7 +70,12 @@ def main() -> None:
     expected_2023 = {(2023, rnd) for rnd in (4, 9, 12, 17, 18, 20)}
     if session_events(new_holdout) != expected_2023:
         raise ValueError("Fresh 2023 sprint weekends differ from the reserved set")
-    excluded = session_events(old_holdout) | session_events(prior_holdout) | session_events(prior_2024) | expected_2023
+    excluded = (
+        session_events(old_holdout)
+        | session_events(prior_holdout)
+        | session_events(prior_2024)
+        | expected_2023
+    )
     if excluded != set(map(tuple, world["excluded_weekends"])):
         raise ValueError("Gated world did not exclude exactly the required weekends")
     expected_manifests = {
@@ -97,7 +102,16 @@ def main() -> None:
         raise ValueError("Expected the gated qualifying and prior-race pace model")
     pace = pd.read_parquet("data/pre_event_pace/pace.parquet")
     development = development_races(splits)
-    history_data = pd.concat([splits["pretrain"], splits["pretrain_val"], splits["finetune"], splits["gate"], development], ignore_index=True)
+    history_data = pd.concat(
+        [
+            splits["pretrain"],
+            splits["pretrain_val"],
+            splits["finetune"],
+            splits["gate"],
+            development,
+        ],
+        ignore_index=True,
+    )
     pace_options = {"history": history_data, "form_model": calibration["prior_race_pace_model"]}
     slope = calibration["qualifying_to_race_pace_slope"]
     source = splits["finetune"][splits["finetune"].year.eq(2026)]

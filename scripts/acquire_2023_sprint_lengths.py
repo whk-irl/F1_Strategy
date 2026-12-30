@@ -21,8 +21,15 @@ def main() -> None:
         if not records or "number_of_laps" not in records[0]:
             raise ValueError(f"Missing session-length fields for {key}")
         path = root / "raw" / f"session_result_session_key-{session_key}.json"
-        sources.append({"sprint": key, "session_key": session_key, "file": path.name,
-                        "sha256": file_sha256(path), "records": len(records)})
+        sources.append(
+            {
+                "sprint": key,
+                "session_key": session_key,
+                "file": path.name,
+                "sha256": file_sha256(path),
+                "records": len(records),
+            }
+        )
         print(f"Archived {key} session-length source ({len(records)} entries)", flush=True)
     write_json(root / "manifest.json", {"sources": sources})
 

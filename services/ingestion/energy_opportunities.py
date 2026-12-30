@@ -6,6 +6,8 @@ Coarse speed samples omit aerodynamic drag, axle torque and power-unit flows.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import numpy as np
 import pandas as pd
 
@@ -62,8 +64,8 @@ def energy_opportunities(
         brake = samples.brake.to_numpy(dtype=float)
         throttle = samples.throttle.to_numpy(dtype=float)
         for row in driver_laps.itertuples(index=False):
-            start = row.date_start.value / 1e9
-            end = start + row.lap_duration
+            start = cast(pd.Timestamp, row.date_start).value / 1e9
+            end = start + cast(float, row.lap_duration)
             left = np.searchsorted(times, start, side="left")
             right = np.searchsorted(times, end, side="right") - 1
             if right <= left:
@@ -82,7 +84,7 @@ def energy_opportunities(
             records.append(
                 {
                     "driver_number": driver,
-                    "lap_number": int(row.lap_number),
+                    "lap_number": int(cast(Any, row.lap_number)),
                     "valid_duration_s": float(step[valid].sum()),
                     "coverage_fraction": float(min(1.0, step[valid].sum() / row.lap_duration)),
                     "braking_kinetic_proxy_mj": float(loss[braking].sum()),

@@ -38,6 +38,17 @@ def test_archive_does_not_cache_authentication_failure(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*.json"))
 
 
+def test_archive_rejects_a_response_that_is_not_a_list(tmp_path, monkeypatch):
+    monkeypatch.setattr("services.ingestion.openf1_archive.time.sleep", lambda _: None)
+    client = ArchiveClient(tmp_path)
+    response = Mock(status_code=200)
+    response.json.return_value = {"detail": "No results found."}
+    client.session.get = Mock(return_value=response)
+    with pytest.raises(ValueError, match="Unexpected laps response"):
+        client.get("laps", session_key=42)
+    assert not list(tmp_path.glob("*.json"))
+
+
 def test_openf1_mapping_validates_all_layers():
     origin = pd.Timestamp("2026-03-08T04:00:00Z")
     records = {
@@ -97,7 +108,8 @@ def test_openf1_mapping_validates_all_layers():
     }
     raw = canonical_laps(records, origin)
     assert raw["DriverNumber"].eq("44").all()
-    assert raw["IsAccurate"].all()
+    # The opening lap, the in-lap and the out-lap: FastF1 calls none of them accurate.
+    assert not raw["IsAccurate"].any()
     assert raw["TyreLife"].tolist() == [1, 2, 3]
     assert pd.isna(raw.iloc[0]["track_temp_c"])
     assert raw.iloc[1]["track_temp_c"] == 35
@@ -181,3 +193,113 @@ def test_auto_provider_records_fallback(local_acquisition, monkeypatch):
     result = acquire(local_acquisition)
     assert result["sessions"]["2026/01/R"]["source"] == "OpenF1"
     assert fallback.call_count == 1
+
+
+def _two_driver_records(origin: pd.Timestamp, untimed: set[tuple[int, int]], laps: int) -> dict:
+    timed = {
+        "lap_duration": 90.0,
+        "duration_sector_1": 30.0,
+        "duration_sector_2": 30.0,
+        "duration_sector_3": 30.0,
+    }
+    return {
+        "laps": [
+            {
+                "driver_number": driver,
+                "lap_number": lap,
+                "date_start": str(origin + pd.Timedelta(seconds=(lap - 1) * 90)),
+                "is_pit_out_lap": False,
+                **(dict.fromkeys(timed) if (driver, lap) in untimed else timed),
+            }
+            for driver in (1, 44)
+            for lap in range(1, laps + 1)
+            if (driver, lap) in untimed or lap < laps or driver == 1
+        ],
+        "drivers": [
+            {"driver_number": d, "name_acronym": a, "team_name": "T"}
+            for d, a in ((1, "AAA"), (44, "HAM"))
+        ],
+        "stints": [],
+        "pit": [],
+        "position": [
+            {"driver_number": d, "position": p, "date": str(origin)} for d, p in ((1, 1), (44, 2))
+        ],
+        "race_control": [],
+        "weather": [
+            {"date": str(origin), "track_temperature": 35, "air_temperature": 25, "rainfall": 0}
+        ],
+    }
+
+
+def test_openf1_mapping_drops_untimed_cool_down_lap():
+    # OpenF1 publishes the winner's cool-down lap with a start time at the
+    # chequered flag and no timing; it lengthened 2026 Belgium and Qatar by a lap.
+    origin = pd.Timestamp("2026-03-08T04:00:00Z")
+    raw = canonical_laps(_two_driver_records(origin, {(1, 3)}, laps=3), origin)
+    assert int(raw["LapNumber"].max()) == 2
+    assert len(raw) == 4
+
+
+def test_openf1_mapping_keeps_partial_lap_within_race_distance():
+    # A retirement during a racing lap is untimed but still within race distance.
+    origin = pd.Timestamp("2026-03-08T04:00:00Z")
+    raw = canonical_laps(_two_driver_records(origin, {(44, 2)}, laps=3), origin)
+    assert int(raw["LapNumber"].max()) == 3
+    assert len(raw) == 5
+
+
+def test_openf1_mapping_rejects_responses_that_cannot_make_a_race():
+    origin = pd.Timestamp("2026-03-08T04:00:00Z")
+    for endpoint, message in (("laps", "no laps"), ("position", "positions are required")):
+        records = _two_driver_records(origin, set(), laps=3)
+        records[endpoint] = []
+        with pytest.raises(ValueError, match=message):
+            canonical_laps(records, origin)
+    never_timed = {(driver, lap) for driver in (1, 44) for lap in (1, 2, 3)}
+    with pytest.raises(ValueError, match="no timed laps"):
+        canonical_laps(_two_driver_records(origin, never_timed, laps=3), origin)
+
+
+def test_openf1_mapping_leaves_position_empty_for_a_car_the_feed_never_placed():
+    origin = pd.Timestamp("2026-03-08T04:00:00Z")
+    records = _two_driver_records(origin, set(), laps=3)
+    records["position"] = [row for row in records["position"] if row["driver_number"] == 1]
+    raw = canonical_laps(records, origin)
+    assert raw.loc[raw["DriverNumber"].eq("1"), "Position"].eq(1).all()
+    assert raw.loc[raw["DriverNumber"].eq("44"), "Position"].isna().all()
+
+
+def _status_by_lap(messages: list[dict]) -> dict[int, str]:
+    origin = pd.Timestamp("2026-11-01T20:00:00Z")
+    records = _two_driver_records(origin, set(), laps=3)
+    records["race_control"] = [
+        {**message, "date": str(origin + pd.Timedelta(seconds=offset))}
+        for offset, message in messages
+    ]
+    raw = canonical_laps(records, origin)
+    driver = raw[raw["DriverNumber"].astype(str).eq("1")]
+    return dict(zip(driver["LapNumber"].astype(int), driver["TrackStatus"], strict=True))
+
+
+def test_openf1_mapping_marks_unflagged_red_flag_message():
+    # 2026 Mexico: the suspension arrived as category "Other" with no flag field.
+    status = _status_by_lap(
+        [(100, {"category": "Other", "flag": None, "message": "RED FLAG - RACE SUSPENDED"})]
+    )
+    assert "5" in status[2]
+
+
+def test_openf1_mapping_ignores_stewards_note_mentioning_red_flag():
+    status = _status_by_lap(
+        [
+            (
+                100,
+                {
+                    "category": "Other",
+                    "flag": None,
+                    "message": "INCIDENT INVOLVING CAR 6 (HAD) NOTED - RED FLAG INFRINGEMENT",
+                },
+            )
+        ]
+    )
+    assert not any("5" in value for value in status.values())

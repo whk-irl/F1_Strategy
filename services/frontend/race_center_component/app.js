@@ -19,16 +19,34 @@ function save(){if(!state.race)return;try{sessionStorage.setItem('pitwall-playba
 function setOptions(id,values,selected){const el=$(id);el.replaceChildren(...values.map(([v,label])=>{const op=document.createElement('option');op.value=v;op.textContent=label;return op;}));el.value=selected;}
 const batteryKeys=['recovery','pace','tyre','charge'];
 let batteryInitialized=false;
+function batteryContext(){
+  const target=$('battery-target').value,base=state.payload?.battery_contexts?.[target];
+  if(!base)return null;
+  if(target==='current'&&(!state.race||base.session_key!==state.race.id||base.driver_number!==state.driver))return null;
+  const completed=target==='current'?(completedLap(state.driver)?.[2]||0):0;
+  const flag=target==='current'?flagState().flag:'';
+  const status=flag==='RED FLAG'?4:flag.includes('VIRTUAL')?3:flag.includes('SAFETY CAR')||flag==='SC IN THIS LAP'?2:flag==='YELLOW FLAG'?1:0;
+  return {...base,target,completed_laps:completed,last_status:status,pit_lap:Number($('battery-pit').value)};
+}
 function renderBattery(result){
   if(!batteryInitialized){if(result?.settings)for(const key of batteryKeys)$(`battery-${key}`).value=result.settings[key];batteryInitialized=true;}
+  const context=batteryContext(),remaining=context?context.total_laps-context.completed_laps:0;
+  $('battery-run').disabled=!context||remaining<=0;
+  txt('battery-context',context?`${context.label} · ${Math.max(0,remaining)} laps remaining · assumed battery inputs`:'Race distance unavailable; select a prepared race.');
   if(!result){txt('battery-result','');return;}
   if(result.error){txt('battery-result',result.error);return;}
-  if(batteryKeys.some(key=>Number($(`battery-${key}`).value)!==result.settings[key])){txt('battery-result','Assumptions changed. Run the simulation again.');return;}
+  if(!context||['target','session_key','driver_number','total_laps','completed_laps','last_status','pit_lap'].some(key=>context[key]!==result.context[key])||batteryKeys.some(key=>Number($(`battery-${key}`).value)!==result.settings[key])){txt('battery-result','Race context or assumptions changed. Preview again.');return;}
   const delta=Number(result.delta_s),sign=delta>0?'+':'';
-  txt('battery-result',`Start: ${result.start_mode} · final charge: ${fixed(result.final_charge_mj,2)} MJ\nConserve: ${result.conserve_laps} laps · push: ${result.push_laps} laps\nTime vs balanced: ${sign}${fixed(delta,2)} s (negative is faster)`);
+  txt('battery-result',`Start: ${result.start_mode} · final charge: ${fixed(result.final_charge_mj,2)} MJ\nConserve: ${result.conserve_laps} laps · push: ${result.push_laps} laps\nTime vs balanced: ${sign}${fixed(delta,2)} s (negative is faster)${result.outside_recovery_training_range?'\nRecovery assumption is outside the training range.':''}`);
 }
 function render(payload){
   state.payload=payload;
+  const preparation=payload.next_race;$('next-race').hidden=!preparation;
+  if(preparation){txt('next-race-title',`${preparation.is_upcoming?'NEXT RACE':'PREPARED RACE'} · ${preparation.label}`);txt('next-race-detail',`${new Date(preparation.date_start).toLocaleString()} · ${preparation.race_laps} laps · ${preparation.sessions} completed pre-race sessions · snapshot ${new Date(preparation.as_of).toLocaleString()} · experimental battery policy`);}
+  const target=$('battery-target').value,contexts=payload.battery_contexts||{},keys=Object.keys(contexts);
+  setOptions('battery-target',keys.map(key=>[key,key==='next'?`Pre-race snapshot · ${contexts[key].label}`:'Selected race / driver']),keys.includes(target)?target:keys.includes('next')?'next':keys[0]);
+  const standby=(!!payload.notice||!payload.race)&&!!contexts.next;
+  $('battery-standby').hidden=!standby;(standby?$('battery-standby'):$('battery-home')).append($('battery-panel'));
   renderBattery(payload.battery_result);
   setOptions('season',payload.years.map(y=>[y,y]),payload.year);
   setOptions('session',payload.catalog.map(s=>[s.session_key,`${s.circuit_short_name} · ${s.country_name}`]),payload.race?.id||payload.catalog.at(-1)?.session_key);
@@ -123,7 +141,7 @@ function updatePanels(){
   if($('race-messages').dataset.key!==messageKey){$('race-messages').dataset.key=messageKey;$('race-messages').replaceChildren(...msgs.map(m=>{const el=document.createElement('div');el.className=`race-message ${m.flag==='RED'?'red':m.flag==='YELLOW'||(m.message||'').includes('SAFETY CAR')?'yellow':''}`;const time=document.createElement('time');time.textContent=clock(m.t,true)+' / '+(m.category||'RACE CONTROL').toUpperCase();const text=document.createElement('span');text.textContent=m.message;el.append(time,text);return el;}));if(!msgs.length){const p=document.createElement('p');p.className='empty-message';p.textContent='No race-control messages at this point in the race.';$('race-messages').append(p);}height();}
   txt('follow-caption',`FOLLOWING ${d.name_acronym} · #${n}${isOut(n)?' · NO LAP DATA':''}`);
   const gps=latest(r.locations[n],state.t);txt('gps-health',gps&&state.t-gps[0]<10?'GPS POSITION FEED':'POSITION UNAVAILABLE');
-  updateTelemetry();updateStrategy(compound,age,lap?.[2]||1,history,flag,weather);
+  updateTelemetry();updateStrategy(compound,age,lap?.[2]||1,history,flag,weather);renderBattery(state.payload.battery_result);
   txt('playback-time',`${clock(state.t)} / ${clock(r.duration)}`);$('seek').value=state.t/r.duration*1000;$('seek').style.setProperty('--progress',`${state.t/r.duration*100}%`);
   txt('play',state.playing?'Ⅱ':'▶');$('play').setAttribute('aria-label',state.playing?'Pause replay':'Play replay');
   const liveAge=state.payload.freshness==null?null:state.payload.freshness+(performance.now()-state.snapshotAt)/1000;
@@ -260,7 +278,8 @@ $('focus').onclick=()=>{state.follow=!state.follow;$('focus').classList.toggle('
 $('reset-map').onclick=()=>{state.follow=false;$('focus').classList.remove('active');$('focus').setAttribute('aria-pressed','false');drawTrack();save();};
 $('session').onchange=e=>send('session',Number(e.target.value));$('season').onchange=e=>send('year',Number(e.target.value));
 $('live-mode').onclick=()=>send('mode','live');$('replay-mode').onclick=()=>send('mode','replay');$('return-replay').onclick=()=>send('mode','replay');$('retry').onclick=()=>send('mode',state.payload.mode);$('lab').onclick=()=>send('lab',true);
-$('battery-run').onclick=()=>{const values={};for(const key of batteryKeys){const input=$(`battery-${key}`);if(!input.reportValidity())return;values[key]=input.valueAsNumber;}txt('battery-result','Running simulated strategy…');send('battery-simulate',values);};
+$('battery-run').onclick=()=>{const context=batteryContext();if(!context||!$('battery-pit').reportValidity())return;const values={target:context.target,completed_laps:context.completed_laps,last_status:context.last_status,pit_lap:context.pit_lap};for(const key of batteryKeys){const input=$(`battery-${key}`);if(!input.reportValidity())return;values[key]=input.valueAsNumber;}state.playing=false;save();txt('battery-result','Previewing remaining race…');send('battery-simulate',values);};
+$('battery-target').onchange=()=>renderBattery(state.payload?.battery_result);$('battery-pit').oninput=()=>renderBattery(state.payload?.battery_result);
 for(const key of batteryKeys)$(`battery-${key}`).oninput=()=>renderBattery(state.payload?.battery_result);
 $('data-note').onclick=()=>$('about-dialog').showModal();$('close-dialog').onclick=()=>$('about-dialog').close();
 window.addEventListener('message',e=>{if(e.source===parent&&e.data.type==='streamlit:render')render(e.data.args.payload);});

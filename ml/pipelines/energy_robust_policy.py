@@ -24,15 +24,16 @@ from torch.utils.data import DataLoader, TensorDataset
 from ml.models.strategy_policy.adaptive_battery import (
     AdaptiveBatteryGate,
     BoundedBatteryGate,
+    RaceBatteryGate,
     completed_field_laps,
     race_start_offset,
 )
 from ml.models.strategy_policy.energy_planner import energy_features
 from ml.models.strategy_policy.robust_battery import (
     PriorEnergyObservation,
-    expected_action_values,
     fit_status_transitions,
     robust_features,
+    robust_mode_targets,
     status_index,
 )
 from ml.pipelines.config import TrainingConfig
@@ -59,7 +60,7 @@ class RobustEnergyController(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         """Return mode logits."""
-        return self.network(inputs)
+        return self.network(inputs)  # type: ignore[no-any-return]
 
 
 def previous_observations(profile: EnergyProfile) -> dict[int, list[PriorEnergyObservation]]:
@@ -83,8 +84,30 @@ def examples(
     profile: EnergyProfile,
     pit_model: dict[str, Any],
     transitions: np.ndarray,
+    *,
+    gate_release_mj: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, dict[str, Any]]:
-    """Generate regret-sensitive teacher examples from non-sprint GP schedules."""
+    """Generate regret-sensitive teacher examples from non-sprint GP schedules.
+
+    Args:
+        training: Training laps with pre-event pace attached.
+        tire: Tyre-degradation predictor of the gated world.
+        sc: Safety-car predictor of the gated world.
+        rates: Tyre trend per compound, in seconds per lap.
+        profile: Calibrated energy profile.
+        pit_model: Training-only pit-time model.
+        transitions: Flag transitions fitted on the training rounds.
+        gate_release_mj: Store level from which the deployment gate pushes on the
+            final lap. When given, the teacher plans only that push and labels only
+            what a network can act on behind the gate. None plans every mode freely.
+
+    Returns:
+        Features, per-mode targets and a description of the teacher. An infinite
+        target marks a mode that is never labelled.
+
+    Raises:
+        ValueError: If no schedule yields an example.
+    """
     races: dict[tuple[int, int], tuple[pd.DataFrame, Any]] = {}
     for race, driver in eligible_pool(training):
         races.setdefault((int(race.year.iloc[0]), int(race.round_number.iloc[0])), (race, driver))
@@ -110,23 +133,14 @@ def examples(
         for recovery in recoveries:
             base = replace(profile, recovery_mj=recovery)
             possibilities = previous_observations(base)
-            costs = np.stack(
-                [
-                    expected_action_values(
-                        schedule,
-                        replace(
-                            base,
-                            excess_tyre_s_per_mj=profile.excess_tyre_s_per_mj * wear_factor,
-                            pace_s_per_mj=profile.pace_s_per_mj * pace_factor,
-                        ),
-                        transitions,
-                    )
-                    for wear_factor in wear_factors
-                    for pace_factor in pace_factors
-                ]
+            robust = robust_mode_targets(
+                schedule,
+                base,
+                transitions,
+                wear_factors=wear_factors,
+                pace_factors=pace_factors,
+                gate_release_mj=gate_release_mj,
             )
-            regrets = costs - costs.min(axis=-1, keepdims=True)
-            robust = regrets.mean(axis=0) + 0.25 * regrets.max(axis=0)
             for lap in range(len(schedule)):
                 for flag_index, flag in enumerate(statuses):
                     for charge in range(0, round(profile.capacity_mj * 10) + 1, 2):
@@ -154,6 +168,8 @@ def examples(
             "recovery_mj": recoveries,
             "tyre_factors": wear_factors,
             "pace_factors": pace_factors,
+            "teacher": "unrestricted" if gate_release_mj is None else "gate-aware",
+            "gate_release_mj": gate_release_mj,
         },
     )
 
@@ -199,7 +215,9 @@ def evaluate(
         total, reward_sum, recovery, deployment = 0.0, 0.0, 0.0, 0.0
         previous: PriorEnergyObservation | None = None
         gate = (
-            BoundedBatteryGate(**(gate_options or {}))
+            RaceBatteryGate(**(gate_options or {}))
+            if kind == "race_bounded"
+            else BoundedBatteryGate(**(gate_options or {}))
             if kind == "bounded"
             else AdaptiveBatteryGate(**(gate_options or {}))
             if kind == "adaptive"
@@ -219,7 +237,7 @@ def evaluate(
                 values = energy_features(before, profile.capacity_mj, pits[lap:])
                 with torch.no_grad():
                     mode = int(torch.argmax(model(torch.from_numpy(values))).item())
-            elif kind in ("robust", "adaptive", "bounded"):
+            elif kind in ("robust", "adaptive", "bounded", "race_bounded"):
                 assert model is not None
                 values = robust_features(
                     before, profile.capacity_mj, pits[lap:], last_status, previous
@@ -259,6 +277,7 @@ def evaluate(
                     pit=bool(pit),
                     deployed_mj=info["synthetic_deployment_mj"],
                     balanced_request_mj=profile.requests_mj[1],
+                    **({"lap_number": lap + 1} if isinstance(gate, RaceBatteryGate) else {}),
                 )
             previous = PriorEnergyObservation(before, mode, info["synthetic_recovery_mj"])
             total += info["sim_lap_time_s"]
@@ -418,7 +437,7 @@ def main() -> None:
             labels = torch.softmax(-(values - values.min(dim=1, keepdim=True).values) / 0.03, dim=1)
             loss = -(labels * torch.log_softmax(model(batch), dim=1)).sum(dim=1).mean()
             optimizer.zero_grad()
-            loss.backward()
+            loss.backward()  # type: ignore[no-untyped-call]
             optimizer.step()
             loss_sum += float(loss.detach()) * len(batch)
         if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
