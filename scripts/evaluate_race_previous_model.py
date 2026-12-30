@@ -19,9 +19,10 @@ from ml.pipelines.energy_refinement import event_weighted_delta
 from ml.pipelines.energy_robust_policy import RobustEnergyController, evaluate
 from ml.pipelines.train import code_fingerprint
 from ml.pipelines.world_models import BoosterPredictor
+from scripts.holdout_2023_distances import apply_distances, verified_lengths
 from services.ingestion.acquire import file_sha256, write_json
 from services.simulator.energy_profile_env import EnergyProfile
-from scripts.holdout_2023_distances import apply_distances, verified_lengths
+
 
 def main() -> None:
     """Use unchanged selected models and scenarios on distance-corrected test data."""
@@ -64,7 +65,16 @@ def main() -> None:
     if split_manifest(splits) != json.loads((args.world / "splits.json").read_text()):
         raise ValueError("Current splits differ from gated world")
     development = development_races(splits)
-    history = pd.concat([splits["pretrain"], splits["pretrain_val"], splits["finetune"], splits["gate"], development], ignore_index=True)
+    history = pd.concat(
+        [
+            splits["pretrain"],
+            splits["pretrain_val"],
+            splits["finetune"],
+            splits["gate"],
+            development,
+        ],
+        ignore_index=True,
+    )
     calibration = json.loads((args.world / "calibration.json").read_text())
     pace = pd.read_parquet(pace_root / "pace.parquet")
     lengths = verified_lengths(Path("data/holdout_2023_results"), set(holdout["sessions"]))
@@ -84,11 +94,18 @@ def main() -> None:
     if file_sha256(args.previous / "best.pt") != previous_summary["checkpoint_sha256"]:
         raise ValueError("Previous checkpoint checksum mismatch")
     model = RobustEnergyController()
-    model.load_state_dict(torch.load(args.previous / "best.pt", map_location="cpu", weights_only=True))
+    model.load_state_dict(
+        torch.load(args.previous / "best.pt", map_location="cpu", weights_only=True)
+    )
     model.eval()
     results: dict[str, Any] = {}
     for name, old_scenario in old_report["scenarios"].items():
-        if name not in {"nominal", "high_recovery", "high_recovery_zero_pace", "high_recovery_high_tyre"}:
+        if name not in {
+            "nominal",
+            "high_recovery",
+            "high_recovery_zero_pace",
+            "high_recovery_high_tyre",
+        }:
             continue
         values = dict(old_scenario["profile"])
         values["requests_mj"] = tuple(values["requests_mj"])
@@ -123,7 +140,9 @@ def main() -> None:
             **summary,
             "comparison": "previous checkpoint and its own gate, evaluated on the new world",
             "regression_sessions_previously_inspected": True,
-            "previous_training_summary_sha256": file_sha256(args.previous / "training_summary.json"),
+            "previous_training_summary_sha256": file_sha256(
+                args.previous / "training_summary.json"
+            ),
             "previous_checkpoint_sha256": previous_summary["checkpoint_sha256"],
             "race_results_consulted_after_checkpoint_selection": True,
             "gate_options": previous_summary["gate_options"],

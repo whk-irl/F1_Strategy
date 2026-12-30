@@ -22,14 +22,16 @@ def main() -> None:
     corrected = None
     for path in args.runs:
         report = json.loads((path / "report.json").read_text(encoding="utf-8"))
-        corrected_this_run = bool(
-            report.get("classified_lengths_applied_before_first_evaluation")
-        )
+        corrected_this_run = bool(report.get("classified_lengths_applied_before_first_evaluation"))
         if corrected is None:
             corrected = corrected_this_run
         elif corrected != corrected_this_run:
             raise ValueError("Cannot mix original and distance-corrected evaluations")
-        if report["test_episodes_used_for_checkpoint_selection"] or report["test_year"] != 2023 or not corrected_this_run:
+        if (
+            report["test_episodes_used_for_checkpoint_selection"]
+            or report["test_year"] != 2023
+            or not corrected_this_run
+        ):
             raise ValueError("Unexpected holdout provenance")
         seed = str(report["seed"])
         if seed in seeds:

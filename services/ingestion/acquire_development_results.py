@@ -27,7 +27,9 @@ def main() -> None:
         data = pd.DataFrame(client.get("session_result", session_key=session))
         if data.empty or data.driver_number.duplicated().any():
             raise ValueError(f"Invalid official classification for round {rnd}")
-        result = data[["driver_number", "position", "number_of_laps", "dnf", "dns", "dsq", "duration"]].copy()
+        result = data[
+            ["driver_number", "position", "number_of_laps", "dnf", "dns", "dsq", "duration"]
+        ].copy()
         result["duration"] = pd.to_numeric(result.duration, errors="coerce")
         result["driver_number"] = result.driver_number.astype(str)
         result["year"], result["round_number"] = 2026, rnd

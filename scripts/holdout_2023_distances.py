@@ -6,14 +6,16 @@ import json
 from pathlib import Path
 
 import pandas as pd
-
 from services.ingestion.acquire import file_sha256
 
 
 def verified_lengths(root: Path, expected_sessions: set[str]) -> dict[int, int]:
     """Read verified OpenF1 classifications only after model selection is complete."""
     sources = json.loads((root / "manifest.json").read_text())["sources"]
-    if len(sources) != len(expected_sessions) or {s["sprint"] for s in sources} != expected_sessions:
+    if (
+        len(sources) != len(expected_sessions)
+        or {s["sprint"] for s in sources} != expected_sessions
+    ):
         raise ValueError("Classification sources do not cover the reserved sessions")
     lengths = {}
     for source in sources:
