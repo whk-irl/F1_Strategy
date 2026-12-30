@@ -301,7 +301,9 @@ class RaceBatteryGate(BoundedBatteryGate):
             pit,
         )
 
-    def observe(
+    # The race gate must know which lap it is given, which the inherited signature
+    # does not carry, so callers pass lap_number to this class only.
+    def observe(  # type: ignore[override]
         self,
         *,
         mode: int,

@@ -76,6 +76,7 @@ pitwall-ai/
 
 ### Code style
 - Format: `ruff format` (Black-compatible). Lint: `ruff check`. Types: `mypy --strict` on `services/` and `ml/`.
+- CI runs the tool versions pinned in `uv.lock` (`uv sync --all-extras`), which include `pandas-stubs`. Check with those versions: another environment can pass where CI fails.
 - All public functions get type hints and a docstring (Google style).
 - Pydantic v2 for all config and API schemas. No raw dicts crossing module boundaries.
 - No comments explaining *what* the code does — only *why*, when non-obvious.
@@ -151,7 +152,9 @@ must pass before RL. `weather_scope: "all"` adds wet and mixed races to the gate
 (ADR 0008). Wet pit actions only replay recorded stops: no crossover cost is modelled,
 so never train a compound-choosing policy with them. The crossover model proposed in
 ADR 0009 (`services/simulator/class_pace.py`) failed its held-out check and is not
-wired into any environment. The OpenF1 decoder was repaired in December 2026 (ADR
+wired into any environment. It and `ml/pipelines/class_pace_validation.py` stay frozen
+at the checksums recorded with that check and are exempt from the type check in
+`pyproject.toml`: do not edit them. The OpenF1 decoder was repaired in December 2026 (ADR
 0010: track status, in-laps and tyre stints; ADR 0011: accurate laps by FastF1's rule,
 never the opening lap; ADR 0012: yellow flags in single sectors, coded as FastF1's
 yellow status) and the repaired season is `data/lake_2026_full_v5`. Decoded from

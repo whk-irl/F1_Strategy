@@ -87,6 +87,7 @@ class HistoryEnv(gym.Wrapper[np.ndarray, int, np.ndarray, int]):
         self.simulator = env
         self.frames = frames
         self.require_two_compounds = require_two_compounds
+        assert env.observation_space.shape is not None
         self.width = int(env.observation_space.shape[0]) + 3
         self.observation_space = spaces.Box(
             -np.inf, np.inf, shape=(self.width * frames,), dtype=np.float32

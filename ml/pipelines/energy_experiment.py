@@ -92,8 +92,8 @@ def evaluate(
             action = (
                 planner.action() * 3 + 1
                 if planner
-                else int(model.predict(obs, deterministic=True)[0])
-            )  # type: ignore[union-attr]
+                else int(model.predict(obs, deterministic=True)[0])  # type: ignore[union-attr]
+            )
             modes[action % 3] += 1
             obs, reward, done, truncated, info = env.step(action)
             reward_sum += reward

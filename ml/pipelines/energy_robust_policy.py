@@ -60,7 +60,7 @@ class RobustEnergyController(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         """Return mode logits."""
-        return self.network(inputs)
+        return self.network(inputs)  # type: ignore[no-any-return]
 
 
 def previous_observations(profile: EnergyProfile) -> dict[int, list[PriorEnergyObservation]]:
@@ -437,7 +437,7 @@ def main() -> None:
             labels = torch.softmax(-(values - values.min(dim=1, keepdim=True).values) / 0.03, dim=1)
             loss = -(labels * torch.log_softmax(model(batch), dim=1)).sum(dim=1).mean()
             optimizer.zero_grad()
-            loss.backward()
+            loss.backward()  # type: ignore[no-untyped-call]
             optimizer.step()
             loss_sum += float(loss.detach()) * len(batch)
         if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:

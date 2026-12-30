@@ -47,7 +47,7 @@ def examples(
     pit_model: dict[str, Any],
 ) -> tuple[torch.Tensor, torch.Tensor, int]:
     """Create synthetic teacher costs for training-event schedules and uncertainty cases."""
-    unique = {}
+    unique: dict[tuple[int, int], tuple[pd.DataFrame, Any]] = {}
     for race, driver in eligible_pool(df):
         unique.setdefault((int(race.year.iloc[0]), int(race.round_number.iloc[0])), (race, driver))
     schedules: set[tuple[bool, ...]] = set()
@@ -164,7 +164,7 @@ def evaluate(
 
 def verify_world(world: Path, provenance: dict[str, Any], config: TrainingConfig) -> dict[str, Any]:
     """Fail closed if the gated world model, input data or held-out weekends differ."""
-    manifest = json.loads((world / "manifest.json").read_text())
+    manifest: dict[str, Any] = json.loads((world / "manifest.json").read_text())
     checks = {
         "calibration_sha256": world / "calibration.json",
         "gate_sha256": world / "gates.json",
@@ -294,7 +294,7 @@ def main() -> None:
             )
             loss = -(targets * torch.log_softmax(model(batch), dim=1)).sum(dim=1).mean()
             optimizer.zero_grad()
-            loss.backward()
+            loss.backward()  # type: ignore[no-untyped-call]
             optimizer.step()
             loss_sum += float(loss.detach()) * len(batch)
         if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:

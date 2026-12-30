@@ -36,7 +36,7 @@ def fit_status_transitions(training: pd.DataFrame) -> np.ndarray:
         for i in range(1, len(laps)):
             if laps[i] == laps[i - 1] + 1:
                 counts[statuses[i - 1], statuses[i]] += 1
-    return counts / counts.sum(axis=1, keepdims=True)
+    return counts / counts.sum(axis=1, keepdims=True)  # type: ignore[no-any-return]
 
 
 def expected_action_values(

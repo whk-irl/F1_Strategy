@@ -131,6 +131,18 @@ exclude = ["ml/notebooks/", "tests/"]
 module = ["fastf1.*", "pandera.*", "prefect.*", "feast.*", "bentoml.*", "stable_baselines3.*", "gymnasium.*", "mlflow.*", "lightgbm.*"]
 ignore_missing_imports = true
 
+# The class-pace model and its check are frozen at the checksums recorded in
+# docs/experiments/2026-12-24-full-season-evaluation.md (ADR 0009). The model failed
+# that check and is not wired in, so the pandas typing errors in the two files are
+# left as recorded rather than edited.
+[[tool.mypy.overrides]]
+module = "services.simulator.class_pace"
+disable_error_code = ["call-overload", "no-any-return", "misc", "has-type"]
+
+[[tool.mypy.overrides]]
+module = "ml.pipelines.class_pace_validation"
+disable_error_code = ["arg-type", "assignment", "call-overload"]
+
 # ---------------------------------------------------------------------------
 # Pytest
 # ---------------------------------------------------------------------------

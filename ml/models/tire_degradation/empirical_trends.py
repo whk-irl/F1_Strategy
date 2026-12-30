@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -77,11 +77,11 @@ def fit_stint_trends(
         slope = float(np.median(dy[selected] / dx[selected]))
         records.append(
             {
-                "year": int(key[0]),
-                "round": int(key[1]),
+                "year": int(cast(Any, key[0])),
+                "round": int(cast(Any, key[1])),
                 "driver": str(key[2]),
-                "stint": int(key[3]),
-                "compound": int(key[4]),
+                "stint": int(cast(Any, key[3])),
+                "compound": int(cast(Any, key[4])),
                 "laps": len(stint),
                 "pace_trend_s_per_lap": slope,
             }

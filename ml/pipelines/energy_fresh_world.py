@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -73,7 +73,8 @@ def validate_qualifying_simulator(
         identity = (int(race.year.iloc[0]), int(race.round_number.iloc[0]), str(driver))
         if identity not in truth.index:
             continue
-        result = truth.loc[identity]
+        # pandas-stubs types no lookup by a full MultiIndex key, which selects one row.
+        result = truth.loc[cast(Any, identity)]
         if bool(result.dnf) or bool(result.dns) or bool(result.dsq) or pd.isna(result.position):
             continue
         inner = ProfileEnergyEnv(
